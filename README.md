@@ -12,7 +12,7 @@ Cloud Computing final project, Kyungsung University. A regional courier for onli
 | Daily manifest import from partner shops | Dispatcher, *Import manifest* tab. `POST /api/manifest` (CSV or JSON). Same shop + order ref + date is never imported twice |
 | Dispatcher board: all drivers, stops, status, delays | `/dispatcher`, *Live board*. Pushed with Server-Sent Events, plus a 10 s poll as fallback. Delayed stops (past their due time and still open) are highlighted and filterable |
 | Driver view: today's stops, delivered or failed, proof | `/driver`. Works offline: updates wait in a queue on the phone and are sent when signal returns. Proof is a note and/or a photo shrunk to about 800 px before upload |
-| Customer tracking page by link, no login | `/t/<token>`. Token is random and unguessable. Shows only first name, status, expected time (no address or phone) |
+| Customer tracking page by link, no login | `/t/<token>`. Token is random and unguessable. Shows first name, status, expected time, how many stops are before theirs, and the update timeline (no address or phone). Customers without the link can find their parcel on the home page with order number + last 4 phone digits |
 | Customer notifications (simulated SMS + email) | Written to a notification log (dispatcher, *Notifications* tab) when a stop is scheduled, out for delivery, delivered or failed |
 | Daily performance report | Dispatcher, *Daily report*: delivery rate, on-time rate, per driver table, failure reasons, CSV download |
 
@@ -24,7 +24,7 @@ Cloud Computing final project, Kyungsung University. A regional courier for onli
 * **Dispatcher board at most 30 s behind.** SSE pushes within a second; the page also re-fetches every 10 s and shows a red *STALE* badge if it has not had fresh data for 30 s.
 * **Tracking page holds up under load.** Public endpoint serves a small cached response (10 s cache, invalidated on every change) with ETag support, so repeat checks get `304 Not Modified`. Pages poll every 15 to 25 s with random jitter and pause when the tab is hidden. Local test: 6,000 requests at 300 concurrent users, 0 errors, p95 about 0.4 s on one shared CPU. Run `npm run loadtest -- <url> <token>`.
 
-`npm test` (server must be running) checks all of the above automatically.
+`npm test` (server must be running) checks the API rules above automatically. The browser flows (dispatcher drawer, driver offline queue, customer lookup) were also tested end to end in Chromium.
 
 ## Run locally
 
@@ -48,7 +48,7 @@ Set `DISPATCHER_PASSWORD` in the Render dashboard.
 | `TZ_NAME` | Timezone used for "today" and due times | `Asia/Seoul` |
 | `DATA_DIR` | Where `db.json` and photos are stored | `./data` |
 | `PUBLIC_URL` | Base URL used in notification links | taken from the request |
-| `DEMO_SEED` | `off` disables loading a demo day after a restart | on |
+| `DEMO_SEED` | `off` disables loading a demo day (with due times relative to the current time) after a restart | on |
 
 ## Suggested demo flow (10 minutes)
 

@@ -1,5 +1,5 @@
 // Offline shell for the driver app: pages and assets are served from cache when the network is down.
-const CACHE = 'swiftroute-v1', SHELL = ['/driver', '/style.css', '/common.js'];
+const CACHE = 'swiftroute-v2', SHELL = ['/driver', '/style.css', '/common.js'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL))); self.skipWaiting(); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(k => Promise.all(k.filter(x => x !== CACHE).map(x => caches.delete(x)))).then(() => self.clients.claim())); });
 self.addEventListener('fetch', e => {

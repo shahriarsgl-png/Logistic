@@ -1,94 +1,140 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SwiftRoute · Dispatcher</title><link rel="stylesheet" href="/style.css"></head>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Dispatcher · SwiftRoute</title><link rel="stylesheet" href="/style.css"></head>
 <body>
-<div id="login" class="login hide"><div class="card"><h2>Dispatcher login</h2><input id="pw" type="password" placeholder="Password" autocomplete="current-password"><button class="btn" id="go">Sign in</button><p class="muted" id="lerr"></p></div></div>
+<div id="login" class="authwrap hide"><form class="authcard" id="lf"><span data-brand=""></span><h2>Dispatcher sign in</h2><p class="muted">Enter the dispatcher password to open the live board.</p>
+<label class="lbl" for="pw">Password</label><input id="pw" type="password" autocomplete="current-password" required><button class="btn lg block mt" id="go" type="submit">Sign in</button><p class="err" id="lerr" role="alert"></p></form></div>
 <div id="app" class="hide">
-<div class="top"><h1>SwiftRoute · Dispatcher</h1><span class="chip" id="live">Connecting…</span><span class="sp"></span><input id="date" type="date" style="width:auto"><button class="btn ghost" id="out">Sign out</button></div>
-<div class="wrap">
-<div class="tabs" id="tabs"></div>
-<section id="t-board"><div class="kpis" id="kpis"></div><label class="muted"><input type="checkbox" id="onlyDelayed" style="width:auto"> Show delayed stops only</label><div class="cols mt" id="board"></div></section>
-<section id="t-import" class="hide"><div class="card"><h3>Import daily manifest</h3><p class="muted">CSV columns: shop, order_ref, customer, phone, email, address, parcel, driver (optional), due (e.g. 14:00 or 12:00-14:00), date (optional, YYYY-MM-DD). Re-importing the same file never creates duplicates. Stops without a driver go to the least loaded driver.</p>
-<textarea id="csv" rows="8" placeholder="Paste CSV here or choose a file"></textarea>
-<div class="row mt"><input type="file" id="file" accept=".csv,text/csv"><button class="btn ghost" id="sample">Load sample</button><button class="btn" id="imp">Import</button></div><p id="impres" class="mt"></p>
-<hr style="border:0;border-top:1px solid var(--line);margin:16px 0"><button class="btn ghost" id="reseed">Reset demo data</button></div></section>
-<section id="t-notif" class="hide"><div class="card"><h3>Customer notifications (simulated SMS and email)</h3><p class="muted">Each stop gets exactly one message per status and channel.</p><div id="notifs"></div></div></section>
+<header class="appbar"><span data-brand="Dispatcher"></span><span class="chip" id="live">Connecting…</span><span class="sp"></span><input id="date" type="date" aria-label="Date"><button class="iconbtn" id="refresh" title="Refresh" aria-label="Refresh"></button><button class="iconbtn" id="out" title="Sign out" aria-label="Sign out"></button></header>
+<main class="container">
+<nav class="tabs" id="tabs"></nav>
+<section id="t-board"><div class="kpis" id="kpis"></div>
+<div class="toolbar"><div class="searchbox"><span id="si"></span><input id="q" type="search" placeholder="Search customer, address, order or shop"></div><span id="fchip"></span></div>
+<div class="board" id="board"></div></section>
+<section id="t-import" class="hide"><div class="grid2">
+<div class="card"><h3 id="h-imp"></h3><div class="drop" id="drop" tabindex="0"><div id="di"></div><b>Drop a CSV file here</b><div>or click to choose a file</div></div><input type="file" id="file" accept=".csv,text/csv" class="hide">
+<label class="lbl" for="csv">Or paste CSV text</label><textarea id="csv" class="mono" placeholder="shop,order_ref,customer,phone,email,address,parcel,driver,due"></textarea>
+<div class="field-row mt"><button class="btn ghost" id="sample"></button><button class="btn" id="imp"></button></div><div id="impres"></div></div>
+<div class="card"><h3>File format</h3><p class="muted">One row per parcel. Required: <code class="k">shop</code> <code class="k">order_ref</code> <code class="k">customer</code> <code class="k">address</code>. Optional: <code class="k">phone</code> <code class="k">email</code> <code class="k">parcel</code> <code class="k">driver</code> <code class="k">due</code> <code class="k">date</code>.</p>
+<ul class="muted"><li>Importing the same file twice never creates duplicates.</li><li>No driver given: the parcel goes to the least loaded driver.</li><li><code class="k">due</code> accepts <code class="k">14:00</code> or a window like <code class="k">12:00-14:00</code>.</li><li>Customers with a phone or email get a (simulated) message with their tracking link.</li></ul>
+<a class="btn ghost sm" href="/sample/manifest.csv" download>Download template</a>
+<h3 class="mt2">Demo tools</h3><button class="btn ghost" id="reseed">Reset demo data</button></div></div></section>
+<section id="t-notif" class="hide"><div class="card"><h3 id="h-not"></h3><p class="muted">Simulated SMS and email. Each parcel gets exactly one message per status and channel.</p><div class="seg mt" id="nseg"></div><div id="notifs" class="mt"></div></div></section>
 <section id="t-report" class="hide"><div id="report"></div></section>
-</div></div>
+</main></div>
 <script src="/common.js"></script>
 <script>
-const KEY = 'sr_dtoken'; const S = { board: null, tab: 'board', lastOk: 0, es: null, t: null };
+const KEY = 'sr_dtoken', S = { board: null, tab: 'board', lastOk: 0, es: null, t: null, q: '', filter: 'all', openId: null, sig: '', layer: null, nf: 'all', photos: {} };
 const api = makeApi(KEY, () => showLogin());
-function showLogin() { localStorage.removeItem(KEY); $('#app').classList.add('hide'); $('#login').classList.remove('hide'); if (S.es) S.es.close(); }
-$('#go').onclick = async () => { try { const r = await api('/api/login', { method: 'POST', body: { role: 'dispatcher', password: $('#pw').value } }); localStorage.setItem(KEY, r.token); start(); } catch (e) { $('#lerr').textContent = e.message; } };
-$('#pw').onkeydown = e => { if (e.key === 'Enter') $('#go').click(); };
-$('#out').onclick = showLogin;
+const fin = s => s.status === 'delivered' || s.status === 'failed', byDue = (a, b) => (a.due || '99').localeCompare(b.due || '99');
+$('#refresh').append(icon('refresh')); $('#out').append(icon('logout')); $('#si').append(icon('search', 16)); $('#di').append(icon('upload', 26));
+$('#h-imp').append(icon('upload'), 'Import daily manifest'); $('#h-not').append(icon('msg'), 'Customer notifications'); $('#sample').append(icon('download', 16), 'Load sample'); $('#imp').append(icon('check', 16), 'Import');
 
-const TABS = [['board', 'Live board'], ['import', 'Import manifest'], ['notif', 'Notifications'], ['report', 'Daily report']];
-function drawTabs() { $('#tabs').replaceChildren(...TABS.map(([k, l]) => h('button', { class: S.tab === k ? 'on' : '', onclick: () => { S.tab = k; drawTabs(); show(); } }, l))); }
+function showLogin() { localStorage.removeItem(KEY); $('#app').classList.add('hide'); $('#login').classList.remove('hide'); if (S.es) S.es.close(); }
+$('#lf').onsubmit = async e => { e.preventDefault(); $('#lerr').textContent = ''; try { const r = await api('/api/login', { method: 'POST', body: { role: 'dispatcher', password: $('#pw').value } }); localStorage.setItem(KEY, r.token); start(); } catch (x) { $('#lerr').textContent = x.message; } };
+$('#out').onclick = showLogin; $('#refresh').onclick = () => load(true);
+
+const TABS = [['board', 'Live board', 'grid'], ['import', 'Import manifest', 'upload'], ['notif', 'Notifications', 'bell'], ['report', 'Daily report', 'chart']];
+function drawTabs() { $('#tabs').replaceChildren(...TABS.map(([k, l, i]) => h('button', { class: 'tab' + (S.tab === k ? ' on' : ''), onclick: () => { S.tab = k; drawTabs(); show(); } }, icon(i, 17), l))); }
 function show() { for (const [k] of TABS) $('#t-' + k).classList.toggle('hide', k !== S.tab); if (S.tab === 'notif') loadNotifs(); if (S.tab === 'report') loadReport(); }
 
-async function load() {
-  try { S.board = await api('/api/board?date=' + ($('#date').value || '')); S.lastOk = Date.now(); if (!$('#date').value) $('#date').value = S.board.date; renderBoard(); if (S.tab === 'notif') loadNotifs(); if (S.tab === 'report') loadReport(); } catch (e) { /* freshness chip shows staleness */ }
+async function load(manual) {
+  try { S.board = await api('/api/board?date=' + ($('#date').value || '')); S.lastOk = Date.now(); if (!$('#date').value) $('#date').value = S.board.date; renderBoard(); drawStop(false); tick();
+    if (S.tab === 'notif') loadNotifs(); if (S.tab === 'report') loadReport(); if (manual) toast('Board refreshed'); } catch (e) { if (manual) toast('Could not refresh: ' + e.message); }
 }
-function connect() {
-  if (S.es) S.es.close();
-  S.es = new EventSource('/api/stream?token=' + localStorage.getItem(KEY));
-  S.es.onmessage = () => { clearTimeout(S.t); S.t = setTimeout(load, 250); };
-}
-setInterval(() => { if (!$('#app').classList.contains('hide')) load(); }, 10000);
-setInterval(() => { const a = Math.round((Date.now() - S.lastOk) / 1000), c = $('#live'); if (!S.lastOk) return; c.textContent = (a > 30 ? 'STALE · ' : 'Live · ') + 'updated ' + a + 's ago'; c.className = 'chip ' + (a > 30 ? 'bad' : 'ok'); }, 1000);
+function connect() { if (S.es) S.es.close(); S.es = new EventSource('/api/stream?token=' + localStorage.getItem(KEY)); S.es.onmessage = () => { clearTimeout(S.t); S.t = setTimeout(load, 250); }; }
+function tick() { const c = $('#live'); if (!S.lastOk) return; const a = Math.round((Date.now() - S.lastOk) / 1000); c.textContent = (a > 30 ? 'Stale · ' : 'Live · ') + 'updated ' + a + 's ago'; c.className = 'chip ' + (a > 30 ? 'bad' : 'ok'); }
+setInterval(tick, 1000); setInterval(() => { if (!$('#app').classList.contains('hide')) load(); }, 10000);
 
+function badge(s) { return h('span', { class: 'badge ' + s.status }, icon(SICON[s.status], 13), STATUS[s.status]); }
+function matches(s) {
+  if (S.filter === 'delayed' ? !s.delayed : S.filter !== 'all' && s.status !== S.filter) return false;
+  const q = S.q.trim().toLowerCase(); return !q || [s.customer, s.address, s.orderRef, s.shop, s.phone].some(v => (v || '').toLowerCase().includes(q));
+}
 function renderBoard() {
-  const b = S.board, all = b.stops, only = $('#onlyDelayed').checked, list = only ? all.filter(s => s.delayed) : all;
-  const n = st => all.filter(s => s.status === st).length;
-  $('#kpis').replaceChildren(...[['Total', all.length], ['Pending', n('pending')], ['Out for delivery', n('out_for_delivery')], ['Delivered', n('delivered')], ['Failed', n('failed')], ['Delayed', all.filter(s => s.delayed).length]].map(([l, v]) => h('div', { class: 'kpi' }, h('b', {}, v), h('span', {}, l))));
-  const cols = [...b.drivers, { id: '', name: 'Unassigned' }], el = $('#board'); el.replaceChildren();
-  for (const d of cols) {
-    const mine = list.filter(s => (s.driverId || '') === d.id).sort((a, c) => (a.due || '99').localeCompare(c.due || '99'));
-    const tot = all.filter(s => (s.driverId || '') === d.id), done = tot.filter(s => s.status === 'delivered' || s.status === 'failed').length;
-    if (!d.id && !mine.length) continue;
-    el.append(h('div', { class: 'col' }, h('h3', {}, d.name, h('span', { class: 'muted' }, `${done}/${tot.length} done`)), h('div', { class: 'bar' }, h('i', { style: `width:${tot.length ? done * 100 / tot.length : 0}%` })),
-      mine.map(s => h('div', { class: 'stop ' + s.status + (s.delayed ? ' delayed' : ''), onclick: () => openStop(s.id) },
-        h('div', { class: 'r1' }, h('span', {}, s.customer), h('span', { class: 'pill ' + s.status }, STATUS[s.status])),
-        h('small', {}, s.address), h('small', {}, `${s.shop} · ${s.orderRef}${s.due ? ' · due ' + s.due : ''}`),
-        s.delayed ? h('span', { class: 'pill delay' }, 'Delayed') : null, s.status === 'failed' ? h('small', {}, 'Reason: ' + s.failReason) : null))));
+  const b = S.board, all = b.stops, n = st => all.filter(s => s.status === st).length;
+  const K = [['total', 'Total parcels', all.length, 'package', 'all'], ['pending', 'Pending', n('pending'), 'clock', 'pending'], ['out', 'Out for delivery', n('out_for_delivery'), 'truck', 'out_for_delivery'],
+    ['delivered', 'Delivered', n('delivered'), 'check', 'delivered'], ['failed', 'Failed', n('failed'), 'x', 'failed'], ['late', 'Delayed', all.filter(s => s.delayed).length, 'alert', 'delayed']];
+  $('#kpis').replaceChildren(...K.map(([c, l, v, i, f]) => h('button', { class: `kpi ${c}` + (S.filter === f && f !== 'all' ? ' on' : ''), onclick: () => { S.filter = S.filter === f ? 'all' : f; renderBoard(); } }, h('span', { class: 'ki' }, icon(i, 22)), h('span', {}, h('b', {}, v), h('span', { class: 'l' }, l)))));
+  $('#fchip').replaceChildren(S.filter !== 'all' ? h('button', { class: 'fchip', onclick: () => { S.filter = 'all'; renderBoard(); } }, 'Filter: ' + (STATUS[S.filter] || 'Delayed'), icon('x', 14)) : '');
+  const el = $('#board'); el.replaceChildren(); let shown = 0;
+  for (const d of [...b.drivers, { id: '', name: 'Unassigned' }]) {
+    const tot = all.filter(s => (s.driverId || '') === d.id); if (!d.id && !tot.length) continue;
+    const mine = tot.filter(matches).sort((a, c) => fin(a) - fin(c) || byDue(a, c)), done = tot.filter(fin).length, next = tot.filter(s => !fin(s)).sort(byDue)[0];
+    const age = d.lastSeen ? Date.now() - d.lastSeen : null; shown += mine.length;
+    el.append(h('div', { class: 'col' }, h('div', { class: 'col-h' }, h('div', { class: 'avatar' }, initials(d.name)), h('div', { style: 'flex:1' }, h('b', {}, d.name),
+      d.id ? h('span', { class: 'seen' }, h('span', { class: 'dot ' + (age != null && age < 300000 ? 'on' : age != null && age < 1800000 ? 'mid' : '') }), (d.lastSeen ? 'Seen ' + ago(d.lastSeen) : 'Not seen yet')) : null), h('b', {}, `${done}/${tot.length}`)),
+      h('div', { class: 'progress' }, h('i', { style: `width:${tot.length ? done * 100 / tot.length : 0}%` })),
+      h('div', { class: 'nextline' }, next ? ['Next: ', h('b', {}, next.customer), next.due ? ' · due ' + next.due : ''] : (tot.length ? 'All stops completed' : 'No stops')),
+      mine.length ? mine.map(stopCard) : h('div', { class: 'empty' }, 'No matching stops')));
   }
+  if (!all.length) el.replaceChildren(h('div', { class: 'card empty', style: 'grid-column:1/-1' }, icon('package', 34), h('b', {}, 'No parcels for this date'), h('p', {}, 'Import a manifest to get started.')));
 }
-$('#onlyDelayed').onchange = () => S.board && renderBoard();
-$('#date').onchange = load;
-
-function openStop(id) {
-  const s = S.board.stops.find(x => x.id === id); if (!s) return;
-  const link = location.origin + '/t/' + s.token, closed = s.status === 'delivered' || s.status === 'failed';
-  const sel = h('select', {}, S.board.drivers.map(d => h('option', { value: d.id, selected: d.id === s.driverId }, d.name)));
-  const m = modal(h('h2', {}, s.customer), h('p', { class: 'muted' }, `${s.shop} · ${s.orderRef} · ${s.parcel || ''}`),
-    h('table', {}, [['Address', s.address], ['Phone', s.phone], ['Email', s.email], ['Due', s.due || '-'], ['Status', STATUS[s.status] + (s.statusAt ? ' at ' + hm(s.statusAt) : '')], ['Note', s.note || '-']].map(r => h('tr', {}, h('th', {}, r[0]), h('td', {}, r[1])))),
-    h('h3', { class: 'mt' }, 'History'), h('table', {}, s.history.length ? s.history.map(x => h('tr', {}, h('td', {}, hm(x.at)), h('td', {}, STATUS[x.status] || x.status), h('td', {}, [x.reason, x.note].filter(Boolean).join(' · ')), h('td', {}, x.by))) : h('tr', {}, h('td', { class: 'muted' }, 'No updates yet'))),
-    h('div', { id: 'ph' }), s.hasPhoto ? h('button', { class: 'btn ghost mt', onclick: async e => { e.target.disabled = true; const r = await fetch('/api/photo/' + s.id, { headers: { Authorization: 'Bearer ' + localStorage.getItem(KEY) } }); $('#ph').replaceChildren(h('img', { src: URL.createObjectURL(await r.blob()), style: 'max-width:100%;border-radius:10px;margin-top:10px', alt: 'Proof of delivery' })); } }, 'Show proof photo') : null,
-    h('h3', { class: 'mt' }, 'Tracking link'), h('div', { class: 'row' }, h('input', { value: link, readonly: true }), h('button', { class: 'btn ghost', onclick: () => { navigator.clipboard && navigator.clipboard.writeText(link); toast('Link copied'); } }, 'Copy'), h('a', { class: 'btn ghost', href: link, target: '_blank', rel: 'noopener', style: 'text-align:center;text-decoration:none' }, 'Open')),
-    closed ? null : [h('h3', { class: 'mt' }, 'Reassign driver'), h('div', { class: 'row' }, sel, h('button', { class: 'btn', onclick: async () => { try { await api('/api/stops/' + s.id + '/assign', { method: 'POST', body: { driverId: sel.value } }); m.remove(); load(); toast('Reassigned'); } catch (e) { toast(e.message); } } }, 'Save'))]);
+function stopCard(s) {
+  return h('div', { class: `stop ${s.status}` + (s.delayed ? ' late' : ''), tabindex: 0, role: 'button', onclick: () => openStop(s.id), onkeydown: e => { if (e.key === 'Enter') openStop(s.id); } },
+    h('div', { class: 'stop-top' }, h('b', {}, s.customer), badge(s)), h('div', { class: 'meta' }, icon('pin', 14), s.address), h('div', { class: 'meta' }, icon('package', 14), `${s.shop} · ${s.orderRef}`),
+    h('div', { class: 'meta' + (s.delayed ? ' warn' : '') }, icon('clock', 14), s.due ? 'Due ' + s.due : 'No time window', s.delayed ? h('span', { class: 'badge delay' }, 'Delayed') : null),
+    s.status === 'failed' ? h('div', { class: 'meta bad' }, icon('alert', 14), s.failReason) : null);
 }
+$('#q').oninput = e => { S.q = e.target.value; if (S.board) renderBoard(); }; $('#date').onchange = () => load();
 
+// ----- stop drawer -----
+const label = x => STATUS[x] || (x === 'reassigned' ? 'Reassigned' : String(x).startsWith('ignored_late') ? 'Late update ignored' : x);
+function openStop(id) { S.openId = id; drawStop(true); }
+function drawStop(force) {
+  if (!S.openId) return; const s = S.board && S.board.stops.find(x => x.id === S.openId); if (!s) { if (S.layer) S.layer.close(); return; }
+  const sig = JSON.stringify([s.status, s.statusAt, s.driverId, s.history.length, s.note, s.failReason]); if (!force && sig === S.sig && S.layer && S.layer.isConnected) return; S.sig = sig;
+  const nodes = buildDrawer(s); if (!S.layer || !S.layer.isConnected) S.layer = openLayer('right', [], () => { S.openId = null; S.layer = null; }); fill(S.layer.firstChild, nodes);
+}
+function buildDrawer(s) {
+  const link = location.origin + '/t/' + s.token, drv = S.board.drivers.find(d => d.id === s.driverId), sel = h('select', { 'aria-label': 'Driver' }, S.board.drivers.map(d => h('option', { value: d.id, selected: d.id === s.driverId }, d.name)));
+  const img = s.hasPhoto ? h('img', { class: 'proof', alt: 'Proof of delivery' }) : null;
+  if (img) { const k = s.id + ':' + s.statusAt; (S.photos[k] ? Promise.resolve(S.photos[k]) : fetch('/api/photo/' + s.id, { headers: { Authorization: 'Bearer ' + localStorage.getItem(KEY) } }).then(r => r.blob()).then(b => (S.photos[k] = URL.createObjectURL(b)))).then(u => { img.src = u; img.onclick = () => window.open(u, '_blank'); }).catch(() => img.remove()); }
+  return [h('div', { class: 'panel-h' }, h('div', { style: 'flex:1' }, h('h2', {}, s.customer), h('div', { class: 'meta' }, icon('package', 14), `${s.shop} · ${s.orderRef}`)), h('button', { class: 'iconbtn dark', 'aria-label': 'Close', onclick: () => S.layer.close() }, icon('x'))),
+    h('div', {}, badge(s), s.delayed ? h('span', { class: 'badge delay' }, 'Delayed') : null, s.statusAt ? h('span', { class: 'muted', style: 'margin-left:8px' }, 'since ' + hm(s.statusAt)) : null),
+    h('h4', {}, 'Delivery'), h('dl', { class: 'info' }, [['Address', s.address], ['Parcel', s.parcel || '-'], ['Due', s.due || 'No time window'], ['Driver', drv ? drv.name : 'Unassigned'], ['Phone', s.phone ? h('a', { href: 'tel:' + s.phone }, s.phone) : '-'], ['Email', s.email || '-']].map(r => [h('dt', {}, r[0]), h('dd', {}, r[1])])),
+    fin(s) ? [h('h4', {}, 'Proof of delivery'), s.failReason ? h('p', {}, h('b', {}, 'Reason: '), s.failReason) : null, h('p', {}, s.note || h('span', { class: 'muted' }, 'No note left by the driver')), img] : null,
+    h('h4', {}, 'History'), s.history.length ? h('ul', { class: 'tl' }, s.history.map(x => h('li', { class: String(x.status).startsWith('ignored') ? 'warn' : x.status }, label(x.status), h('small', {}, [hm(x.at), x.by ? ' · ' + x.by : '', x.reason ? ' · ' + x.reason : '', x.note ? ' · ' + x.note : '']))).reverse()) : h('p', { class: 'muted' }, 'No updates yet'),
+    h('h4', {}, 'Customer tracking link'), h('div', { class: 'linkrow' }, h('input', { value: link, readonly: true, 'aria-label': 'Tracking link' }), h('button', { class: 'btn ghost', onclick: () => copyText(link) }, icon('copy', 16), 'Copy'), h('a', { class: 'btn', href: link, target: '_blank', rel: 'noopener' }, icon('ext', 16), 'Open')),
+    fin(s) ? null : [h('h4', {}, 'Reassign to another driver'), h('div', { class: 'linkrow' }, sel, h('button', { class: 'btn', onclick: async () => { try { await api('/api/stops/' + s.id + '/assign', { method: 'POST', body: { driverId: sel.value } }); toast('Reassigned'); load(); } catch (e) { toast(e.message); } } }, 'Save'))]];
+}
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && S.layer) S.layer.close(); });
+
+// ----- import -----
+const drop = $('#drop'); drop.onclick = () => $('#file').click(); drop.onkeydown = e => { if (e.key === 'Enter') $('#file').click(); };
+['dragover', 'dragenter'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add('over'); })); ['dragleave', 'drop'].forEach(ev => drop.addEventListener(ev, () => drop.classList.remove('over')));
+drop.addEventListener('drop', async e => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) $('#csv').value = await f.text(); });
 $('#file').onchange = async e => { const f = e.target.files[0]; if (f) $('#csv').value = await f.text(); };
 $('#sample').onclick = async () => { $('#csv').value = await (await fetch('/sample/manifest.csv')).text(); };
 $('#imp').onclick = async () => {
+  if (!$('#csv').value.trim()) return toast('Paste or choose a CSV file first');
   try { const r = await api('/api/manifest', { method: 'POST', body: { csv: $('#csv').value } });
-    $('#impres').replaceChildren(h('b', {}, `Added ${r.added}, skipped ${r.skipped} duplicates`), r.errors.length ? h('div', { class: 'muted' }, r.errors.join(' | ')) : null); load(); } catch (e) { toast(e.message); }
+    $('#impres').replaceChildren(h('div', { class: 'result' + (r.errors.length && !r.added ? ' err' : '') }, `Added ${r.added} parcel${r.added === 1 ? '' : 's'}, skipped ${r.skipped} already imported.`, r.errors.length ? h('ul', {}, r.errors.slice(0, 8).map(x => h('li', {}, x))) : null)); load(); } catch (e) { toast(e.message); }
 };
 $('#reseed').onclick = async () => { if (!confirm('Reset all data to the demo set?')) return; await api('/api/admin/reseed', { method: 'POST' }); toast('Demo data restored'); load(); };
 
+// ----- notifications -----
+$('#nseg').replaceChildren(...[['all', 'All'], ['sms', 'SMS'], ['email', 'Email']].map(([k, l]) => h('button', { 'data-k': k, class: S.nf === k ? 'on' : '', onclick: () => { S.nf = k; [...$('#nseg').children].forEach(b => b.classList.toggle('on', b.dataset.k === k)); loadNotifs(); } }, l)));
 async function loadNotifs() {
-  const d = $('#date').value || '', list = await api('/api/notifications?date=' + d), box = $('#notifs');
-  box.replaceChildren(list.length ? h('table', {}, h('tr', {}, ['Time', 'Channel', 'To', 'Message'].map(x => h('th', {}, x))), list.map(n => h('tr', {}, h('td', {}, hm(n.at)), h('td', {}, n.channel.toUpperCase()), h('td', {}, n.to), h('td', {}, n.body)))) : h('p', { class: 'muted' }, 'No messages yet'));
-}
-async function loadReport() {
-  const d = $('#date').value || '', r = await api('/api/report?date=' + d), box = $('#report'), p = v => v == null ? '-' : v + '%';
-  box.replaceChildren(h('div', { class: 'kpis' }, [['Stops', r.total], ['Delivered', r.delivered], ['Failed', r.failed], ['Still open', r.open], ['Completion', p(r.completion)], ['Delivery rate', p(r.deliveryRate)], ['On time', p(r.onTimeRate)], ['Avg min on route', r.avgMinutesOutToDelivered == null ? '-' : r.avgMinutesOutToDelivered]].map(([l, v]) => h('div', { class: 'kpi' }, h('b', {}, v), h('span', {}, l)))),
-    h('div', { class: 'card' }, h('h3', {}, 'By driver'), h('table', {}, h('tr', {}, ['Driver', 'Stops', 'Delivered', 'Failed', 'Open', 'On time'].map(x => h('th', {}, x))), r.drivers.map(x => h('tr', {}, [x.name, x.total, x.delivered, x.failed, x.open, x.onTime].map(v => h('td', {}, v)))))),
-    h('div', { class: 'card mt' }, h('h3', {}, 'Failed deliveries by reason'), Object.keys(r.failReasons).length ? h('table', {}, Object.entries(r.failReasons).map(([k, v]) => h('tr', {}, h('td', {}, k), h('td', {}, v)))) : h('p', { class: 'muted' }, 'None')),
-    h('div', { class: 'card mt' }, h('h3', {}, 'Reliability'), h('table', {}, [['Notifications sent', r.reliability.notificationsSent], ['Duplicate notifications', r.reliability.duplicateNotifications], ['Duplicate driver updates suppressed', r.reliability.duplicateEventsSuppressed], ['Late updates ignored', r.reliability.lateEventsIgnored]].map(x => h('tr', {}, h('td', {}, x[0]), h('td', {}, x[1]))))),
-    h('button', { class: 'btn mt', onclick: async () => { const x = await fetch('/api/report.csv?date=' + d, { headers: { Authorization: 'Bearer ' + localStorage.getItem(KEY) } }); const a = h('a', { href: URL.createObjectURL(await x.blob()), download: `swiftroute-report-${d}.csv` }); document.body.append(a); a.click(); a.remove(); } }, 'Download CSV'));
+  const list = (await api('/api/notifications?date=' + ($('#date').value || ''))).filter(n => S.nf === 'all' || n.channel === S.nf);
+  $('#notifs').replaceChildren(...(list.length ? list.map(n => h('div', { class: 'notif' }, h('div', { class: 'nic ' + n.channel }, icon(n.channel === 'sms' ? 'msg' : 'mail', 18)),
+    h('div', { style: 'flex:1' }, h('div', {}, h('b', {}, n.channel.toUpperCase()), ' to ', n.to, h('span', { class: 'muted' }, ' · ' + hm(n.at))), h('div', { class: 'nb' }, linkify(n.body))))) : [h('div', { class: 'empty' }, icon('bell', 30), 'No messages yet')]));
 }
 
+// ----- report -----
+const barRow = (l, v, max, cls) => h('div', { class: 'brow' }, h('span', { class: 'bl' }, l), h('div', { class: 'bt' }, h('i', { class: cls || '', style: `width:${max ? v * 100 / max : 0}%` })), h('b', {}, v));
+async function loadReport() {
+  const d = $('#date').value || '', r = await api('/api/report?date=' + d), p = v => v == null ? '-' : v + '%', box = $('#report');
+  const kp = [['Delivery rate', p(r.deliveryRate), 'check', 'delivered'], ['On-time rate', p(r.onTimeRate), 'clock', 'out'], ['Completion', p(r.completion), 'package', 'total'], ['Avg minutes on route', r.avgMinutesOutToDelivered == null ? '-' : r.avgMinutesOutToDelivered, 'truck', 'pending']];
+  const seg = [['Delivered', r.delivered, 'var(--ok)'], ['Failed', r.failed, 'var(--bad)'], ['Still open', r.open, 'var(--pending)']], hours = Object.keys(r.byHour).sort(), hmax = Math.max(1, ...hours.map(k => r.byHour[k].delivered + r.byHour[k].failed));
+  const rel = r.reliability, ok = r.reliability.duplicateNotifications === 0;
+  box.replaceChildren(h('div', { class: 'kpis' }, kp.map(([l, v, i, c]) => h('div', { class: 'kpi ' + c }, h('span', { class: 'ki' }, icon(i, 22)), h('span', {}, h('b', {}, v), h('span', { class: 'l' }, l))))),
+    h('div', { class: 'grid2' },
+      h('div', { class: 'card' }, h('h3', {}, 'Status of ' + r.total + ' parcels'), h('div', { class: 'stack' }, seg.map(([l, v, c]) => h('i', { style: `width:${r.total ? v * 100 / r.total : 0}%;background:${c}`, title: l }))), h('div', { class: 'legend' }, seg.map(([l, v, c]) => h('span', { style: '--c:' + c }, `${l} ${v}`))),
+        h('h3', { class: 'mt2' }, 'Deliveries by hour'), hours.length ? h('div', { class: 'hours' }, hours.map(k => h('div', {}, h('i', { style: `height:${(r.byHour[k].delivered + r.byHour[k].failed) * 100 / hmax}%`, title: k + ':00' }), k + 'h'))) : h('p', { class: 'muted' }, 'No completed deliveries yet'),
+        h('h3', { class: 'mt2' }, 'Failed deliveries by reason'), Object.keys(r.failReasons).length ? Object.entries(r.failReasons).map(([k, v]) => barRow(k, v, r.failed, 'bad')) : h('p', { class: 'muted' }, 'None so far')),
+      h('div', { class: 'card' }, h('h3', {}, 'By driver'), h('table', {}, h('tr', {}, ['Driver', 'Stops', 'Done', 'Failed', 'Open', 'On time'].map(x => h('th', {}, x))), r.drivers.map(x => h('tr', {}, h('td', {}, h('b', {}, x.name)), [x.total, x.delivered, x.failed, x.open, x.onTime].map(v => h('td', {}, v))))),
+        h('h3', { class: 'mt2' }, 'Reliability checks'), [[ok, 'No duplicate customer messages', rel.duplicateNotifications + ' duplicates'], [true, 'Repeated driver updates ignored', rel.duplicateEventsSuppressed], [true, 'Late updates kept out of order', rel.lateEventsIgnored], [true, 'Messages sent (SMS + email)', rel.notificationsSent]].map(([g, t, v]) => h('div', { class: 'check' }, icon(g ? 'check' : 'alert', 18), t, h('b', {}, v))),
+        h('button', { class: 'btn mt2', onclick: async () => { const x = await fetch('/api/report.csv?date=' + d, { headers: { Authorization: 'Bearer ' + localStorage.getItem(KEY) } }); const a = h('a', { href: URL.createObjectURL(await x.blob()), download: `swiftroute-report-${d}.csv` }); document.body.append(a); a.click(); a.remove(); } }, icon('download', 16), 'Download CSV'))));
+}
 function start() { $('#login').classList.add('hide'); $('#app').classList.remove('hide'); drawTabs(); show(); load(); connect(); }
 localStorage.getItem(KEY) ? start() : showLogin();
 </script></body></html>

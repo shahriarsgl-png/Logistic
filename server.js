@@ -12,15 +12,18 @@ const FAIL_REASONS = ['Customer absent', 'Wrong address', 'Refused', 'Access pro
 
 const fmtDate = (ms = Date.now()) => new Date(ms).toLocaleDateString('en-CA', { timeZone: TZ });
 const fmtHM = (ms = Date.now()) => new Date(ms).toLocaleTimeString('en-GB', { timeZone: TZ, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+const nowMin = () => { const [h, m] = fmtHM().split(':').map(Number); return h * 60 + m; };
 const isFinal = s => s.status === 'delivered' || s.status === 'failed';
 const isDelayed = s => !isFinal(s) && !!s.due && (s.date < fmtDate() || (s.date === fmtDate() && fmtHM() > s.due));
 const clean = (v, n = 200) => String(v == null ? '' : v).replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, n);
 
-const db = store.init(() => seed.build(fmtDate()));
+const db = store.init(() => seed.build(fmtDate(), nowMin()));
+db.lastSeen = db.lastSeen || {};
 // Demo convenience: after a restart on a new day (Render free plan sleeps and restarts), load a fresh demo day. Set DEMO_SEED=off in real use.
-if (process.env.DEMO_SEED !== 'off' && !db.stops.some(s => s.date === fmtDate())) { seed.addDemoDay(db, fmtDate()); store.save(); }
+if (process.env.DEMO_SEED !== 'off' && !db.stops.some(s => s.date === fmtDate())) { seed.addDemoDay(db, fmtDate(), nowMin()); store.save(); }
 const app = express();
 app.disable('x-powered-by');
+app.set('trust proxy', 1);
 app.use(express.json({ limit: '1mb' }));
 app.get('/health', (req, res) => res.json({ ok: true, time: new Date().toISOString(), stops: db.stops.length }));
 
@@ -82,9 +85,10 @@ const counter = date => (db.counters[date] = db.counters[date] || { dupEvents: 0
 
 app.get('/api/board', auth('dispatcher'), (req, res) => {
   const date = clean(req.query.date, 10) || fmtDate();
-  res.json({ now: Date.now(), today: fmtDate(), date, drivers: db.drivers.map(d => ({ id: d.id, name: d.name })), stops: db.stops.filter(s => s.date === date).map(view), failReasons: FAIL_REASONS });
+  res.json({ now: Date.now(), today: fmtDate(), date, drivers: db.drivers.map(d => ({ id: d.id, name: d.name, lastSeen: db.lastSeen[d.id] || null })), stops: db.stops.filter(s => s.date === date).map(view), failReasons: FAIL_REASONS });
 });
 app.get('/api/my/stops', auth('driver'), (req, res) => {
+  db.lastSeen[req.session.driverId] = Date.now();
   const date = clean(req.query.date, 10) || fmtDate();
   res.json({ now: Date.now(), date, driver: req.session.name, failReasons: FAIL_REASONS, stops: db.stops.filter(s => s.driverId === req.session.driverId && s.date === date).map(view) });
 });
@@ -124,6 +128,7 @@ app.post('/api/events', auth('any'), (req, res) => {
   if (!eventId || !stop || !(status in RANK) || status === 'pending') return res.status(400).json({ error: 'invalid event' });
   if (req.session.role === 'driver' && !(stop.driverIds || [stop.driverId]).includes(req.session.driverId)) return res.status(403).json({ error: 'not your stop' });
   const c = counter(stop.date);
+  if (req.session.driverId) db.lastSeen[req.session.driverId] = Date.now();
   if (db.events[eventId]) { c.dupEvents++; store.save(); return res.json({ ok: true, duplicate: true, stop: view(stop) }); }
   const now = Date.now();
   let at = Number(b.at) || now; if (at > now + 60000) at = now;
@@ -169,8 +174,15 @@ app.get('/api/track/:token', (req, res) => {
   let hit = trackCache.get(tk);
   if (!hit || Date.now() - hit.at > 10000) {
     const s = db.stops.find(x => x.token === tk);
-    const body = s ? JSON.stringify({ shop: s.shop, parcel: s.parcel, customer: s.customer.split(' ')[0], date: s.date, due: s.due, status: s.status, failReason: s.failReason || '',
-      delayed: isDelayed(s), updatedAt: s.statusAt || null, timeline: s.history.filter(h => RANK[h.status] !== undefined).map(h => ({ status: h.status, at: h.at })) }) : null;
+    let body = null;
+    if (s) {
+      const num = x => parseInt(x.id.slice(1), 10), drv = db.drivers.find(d => d.id === s.driverId);
+      const ahead = isFinal(s) ? null : db.stops.filter(x => x.driverId === s.driverId && x.date === s.date && !isFinal(x) && x.id !== s.id &&
+        ((x.due || '99') < (s.due || '99') || ((x.due || '99') === (s.due || '99') && num(x) < num(s)))).length;
+      body = JSON.stringify({ shop: s.shop, orderRef: s.orderRef, parcel: s.parcel, customer: s.customer.split(' ')[0], date: s.date, due: s.due, status: s.status,
+        failReason: s.failReason || '', delayed: isDelayed(s), updatedAt: s.statusAt || null, ahead, driver: s.status === 'out_for_delivery' && drv ? drv.name.split(' ')[0] : '',
+        proof: s.status === 'delivered' && !!(s.hasPhoto || s.note), timeline: s.history.filter(h => RANK[h.status] !== undefined).map(h => ({ status: h.status, at: h.at })) });
+    }
     hit = { at: Date.now(), body, etag: body ? '"' + crypto.createHash('md5').update(body).digest('hex').slice(0, 16) + '"' : null };
     if (trackCache.size > 5000) trackCache.clear();
     trackCache.set(tk, hit);
@@ -180,7 +192,24 @@ app.get('/api/track/:token', (req, res) => {
   if (req.headers['if-none-match'] === hit.etag) return res.status(304).end();
   res.send(hit.body);
 });
-app.get('/t/:token', (req, res) => res.sendFile(path.join(__dirname, 'public', 'track.html')));
+app.get('/t/:token', (req, res) => res.sendFile(path.join(__dirname, 'public', 'parcel.html')));
+
+// customers without the link can find their parcel with order number + last 4 digits of the phone (rate limited)
+const lookupHits = new Map();
+app.post('/api/lookup', (req, res) => {
+  const now = Date.now(), hits = (lookupHits.get(req.ip) || []).filter(t => now - t < 600000);
+  if (hits.length >= 20) return res.status(429).json({ error: 'Too many attempts. Please try again in a few minutes.' });
+  hits.push(now); lookupHits.set(req.ip, hits); if (lookupHits.size > 5000) lookupHits.clear();
+  const ref = clean((req.body || {}).ref, 60).toLowerCase(), p4 = String((req.body || {}).phone4 || '').replace(/\D/g, '');
+  if (!ref || p4.length !== 4) return res.status(400).json({ error: 'Enter your order number and the last 4 digits of your phone number.' });
+  const hit = db.stops.filter(s => s.orderRef.toLowerCase() === ref && String(s.phone || '').replace(/\D/g, '').endsWith(p4)).sort((a, b) => b.date.localeCompare(a.date))[0];
+  if (!hit) return res.status(404).json({ error: 'We could not find a parcel with those details. Please check the order number and phone digits.' });
+  res.json({ token: hit.token });
+});
+app.get('/api/demo-links', (req, res) => {
+  if (process.env.DEMO_SEED === 'off') return res.json([]);
+  res.json(db.stops.filter(s => s.date === fmtDate()).slice(0, 3).map(s => ({ ref: s.orderRef, phone4: String(s.phone).replace(/\D/g, '').slice(-4) })));
+});
 
 // ---------- daily report ----------
 function buildReport(date) {
@@ -190,13 +219,14 @@ function buildReport(date) {
   const reasons = {}; fail.forEach(s => { reasons[s.failReason] = (reasons[s.failReason] || 0) + 1; });
   const nots = db.notifs.filter(n => n.date === date), seen = new Map(); let dupNotifs = 0;
   nots.forEach(n => { const k = n.stopId + n.status + n.channel; if (seen.has(k)) dupNotifs++; seen.set(k, 1); });
+  const byHour = {}; del.concat(fail).forEach(s => { const hr = fmtHM(s.statusAt).slice(0, 2); byHour[hr] = byHour[hr] || { delivered: 0, failed: 0 }; byHour[hr][s.status]++; });
   const pct = (a, b) => b ? Math.round(a * 1000 / b) / 10 : null;
   return { date, total: ss.length, delivered: del.length, failed: fail.length, open: ss.length - del.length - fail.length, delayedOpen: ss.filter(isDelayed).length,
     deliveryRate: pct(del.length, del.length + fail.length), onTimeRate: pct(onTime, del.length), completion: pct(del.length + fail.length, ss.length),
     avgMinutesOutToDelivered: mins.length ? Math.round(mins.reduce((a, b) => a + b, 0) / mins.length) : null,
     drivers: db.drivers.map(d => { const m = ss.filter(s => s.driverId === d.id), dd = m.filter(s => s.status === 'delivered'), ff = m.filter(s => s.status === 'failed');
       return { id: d.id, name: d.name, total: m.length, delivered: dd.length, failed: ff.length, open: m.length - dd.length - ff.length, onTime: dd.filter(s => !s.due || fmtHM(s.statusAt) <= s.due).length }; }),
-    failReasons: reasons,
+    failReasons: reasons, byHour,
     reliability: { notificationsSent: nots.length, duplicateNotifications: dupNotifs, duplicateEventsSuppressed: counter(date).dupEvents, lateEventsIgnored: counter(date).lateEvents } };
 }
 app.get('/api/report', auth('dispatcher'), (req, res) => res.json(buildReport(clean(req.query.date, 10) || fmtDate())));
@@ -210,7 +240,7 @@ app.get('/api/report.csv', auth('dispatcher'), (req, res) => {
 
 app.post('/api/admin/reseed', auth('dispatcher'), (req, res) => {
   const keep = db.sessions; for (const k of Object.keys(db)) delete db[k];
-  Object.assign(db, seed.build(fmtDate())); db.sessions = keep; store.clearPhotos(); trackCache.clear(); store.save(); broadcast();
+  Object.assign(db, seed.build(fmtDate(), nowMin())); db.sessions = keep; store.clearPhotos(); trackCache.clear(); store.save(); broadcast();
   res.json({ ok: true, stops: db.stops.length });
 });
 

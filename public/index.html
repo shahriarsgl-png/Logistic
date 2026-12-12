@@ -1,8 +1,27 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SwiftRoute</title><link rel="stylesheet" href="/style.css"></head>
-<body><div class="top"><h1>SwiftRoute</h1><span class="chip">Regional courier platform</span></div>
-<div class="wrap"><p class="muted">Parcel tracking for a regional courier: one place for dispatchers, drivers and customers.</p>
-<div class="cols">
-<a class="card" href="/dispatcher" style="text-decoration:none;color:inherit"><h2>Dispatcher board</h2><p class="muted">All drivers, all stops, status and delays. Import partner manifests, view notifications and the daily report.</p></a>
-<a class="card" href="/driver" style="text-decoration:none;color:inherit"><h2>Driver app</h2><p class="muted">Today's stops on a phone. Mark delivered or failed with a note or photo. Works with weak signal.</p></a>
-<div class="card"><h2>Customer tracking</h2><p class="muted">Customers open the link from their SMS or email. No login. Try it: open any stop on the dispatcher board and copy its tracking link.</p></div>
-</div></div></body></html>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SwiftRoute · Parcel tracking</title><link rel="stylesheet" href="/style.css"></head>
+<body>
+<header class="hero"><div class="inner"><span data-brand=""></span><h1>Know where your parcel is, every step of the way.</h1><p>Live tracking for deliveries from your favourite online shops. No app and no login needed.</p></div></header>
+<section class="trackbox"><div class="card"><h3>Track a parcel</h3>
+<form id="f"><div><label class="lbl" for="ref">Order number</label><input id="ref" placeholder="e.g. ORD-1001" autocomplete="off" required></div>
+<div><label class="lbl" for="p4">Last 4 digits of your phone</label><input id="p4" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" placeholder="1234" autocomplete="off" required></div>
+<button class="btn lg" id="go" type="submit">Track</button></form>
+<p class="err" id="err" role="alert"></p>
+<div class="chips hide" id="demo"><span class="muted">Demo parcels:</span></div>
+<p class="muted mt" style="font-size:13px">Tip: the SMS or email we sent you contains a direct tracking link.</p></div></section>
+<section class="roles">
+<a class="card role" href="/dispatcher"><div class="ki"><span id="i1"></span></div><h3>Dispatcher</h3><p class="muted">Live board of every driver and stop, manifest import, notifications and the daily report.</p></a>
+<a class="card role" href="/driver"><div class="ki"><span id="i2"></span></div><h3>Driver</h3><p class="muted">Today's stops on your phone. Mark delivered or failed, add a note or photo. Works with weak signal.</p></a>
+</section>
+<p class="foot">SwiftRoute · Cloud Computing final project, Kyungsung University</p>
+<script src="/common.js"></script>
+<script>
+$('#i1').replaceWith(icon('grid', 22)); $('#i2').replaceWith(icon('truck', 22));
+$('#f').onsubmit = async e => {
+  e.preventDefault(); const b = $('#go'); b.disabled = true; $('#err').textContent = '';
+  try { const r = await fetch('/api/lookup', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ref: $('#ref').value, phone4: $('#p4').value }) }); const j = await r.json();
+    if (!r.ok) throw new Error(j.error || 'Something went wrong'); location.href = '/t/' + j.token; }
+  catch (x) { $('#err').textContent = x.message; b.disabled = false; }
+};
+fetch('/api/demo-links').then(r => r.json()).then(list => { if (!list.length) return; const box = $('#demo'); box.classList.remove('hide');
+  list.forEach(d => box.append(h('button', { type: 'button', onclick: () => { $('#ref').value = d.ref; $('#p4').value = d.phone4; $('#f').requestSubmit(); } }, d.ref))); }).catch(() => {});
+</script></body></html>
