@@ -1,0 +1,94 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SwiftRoute · Dispatcher</title><link rel="stylesheet" href="/style.css"></head>
+<body>
+<div id="login" class="login hide"><div class="card"><h2>Dispatcher login</h2><input id="pw" type="password" placeholder="Password" autocomplete="current-password"><button class="btn" id="go">Sign in</button><p class="muted" id="lerr"></p></div></div>
+<div id="app" class="hide">
+<div class="top"><h1>SwiftRoute · Dispatcher</h1><span class="chip" id="live">Connecting…</span><span class="sp"></span><input id="date" type="date" style="width:auto"><button class="btn ghost" id="out">Sign out</button></div>
+<div class="wrap">
+<div class="tabs" id="tabs"></div>
+<section id="t-board"><div class="kpis" id="kpis"></div><label class="muted"><input type="checkbox" id="onlyDelayed" style="width:auto"> Show delayed stops only</label><div class="cols mt" id="board"></div></section>
+<section id="t-import" class="hide"><div class="card"><h3>Import daily manifest</h3><p class="muted">CSV columns: shop, order_ref, customer, phone, email, address, parcel, driver (optional), due (e.g. 14:00 or 12:00-14:00), date (optional, YYYY-MM-DD). Re-importing the same file never creates duplicates. Stops without a driver go to the least loaded driver.</p>
+<textarea id="csv" rows="8" placeholder="Paste CSV here or choose a file"></textarea>
+<div class="row mt"><input type="file" id="file" accept=".csv,text/csv"><button class="btn ghost" id="sample">Load sample</button><button class="btn" id="imp">Import</button></div><p id="impres" class="mt"></p>
+<hr style="border:0;border-top:1px solid var(--line);margin:16px 0"><button class="btn ghost" id="reseed">Reset demo data</button></div></section>
+<section id="t-notif" class="hide"><div class="card"><h3>Customer notifications (simulated SMS and email)</h3><p class="muted">Each stop gets exactly one message per status and channel.</p><div id="notifs"></div></div></section>
+<section id="t-report" class="hide"><div id="report"></div></section>
+</div></div>
+<script src="/common.js"></script>
+<script>
+const KEY = 'sr_dtoken'; const S = { board: null, tab: 'board', lastOk: 0, es: null, t: null };
+const api = makeApi(KEY, () => showLogin());
+function showLogin() { localStorage.removeItem(KEY); $('#app').classList.add('hide'); $('#login').classList.remove('hide'); if (S.es) S.es.close(); }
+$('#go').onclick = async () => { try { const r = await api('/api/login', { method: 'POST', body: { role: 'dispatcher', password: $('#pw').value } }); localStorage.setItem(KEY, r.token); start(); } catch (e) { $('#lerr').textContent = e.message; } };
+$('#pw').onkeydown = e => { if (e.key === 'Enter') $('#go').click(); };
+$('#out').onclick = showLogin;
+
+const TABS = [['board', 'Live board'], ['import', 'Import manifest'], ['notif', 'Notifications'], ['report', 'Daily report']];
+function drawTabs() { $('#tabs').replaceChildren(...TABS.map(([k, l]) => h('button', { class: S.tab === k ? 'on' : '', onclick: () => { S.tab = k; drawTabs(); show(); } }, l))); }
+function show() { for (const [k] of TABS) $('#t-' + k).classList.toggle('hide', k !== S.tab); if (S.tab === 'notif') loadNotifs(); if (S.tab === 'report') loadReport(); }
+
+async function load() {
+  try { S.board = await api('/api/board?date=' + ($('#date').value || '')); S.lastOk = Date.now(); if (!$('#date').value) $('#date').value = S.board.date; renderBoard(); if (S.tab === 'notif') loadNotifs(); if (S.tab === 'report') loadReport(); } catch (e) { /* freshness chip shows staleness */ }
+}
+function connect() {
+  if (S.es) S.es.close();
+  S.es = new EventSource('/api/stream?token=' + localStorage.getItem(KEY));
+  S.es.onmessage = () => { clearTimeout(S.t); S.t = setTimeout(load, 250); };
+}
+setInterval(() => { if (!$('#app').classList.contains('hide')) load(); }, 10000);
+setInterval(() => { const a = Math.round((Date.now() - S.lastOk) / 1000), c = $('#live'); if (!S.lastOk) return; c.textContent = (a > 30 ? 'STALE · ' : 'Live · ') + 'updated ' + a + 's ago'; c.className = 'chip ' + (a > 30 ? 'bad' : 'ok'); }, 1000);
+
+function renderBoard() {
+  const b = S.board, all = b.stops, only = $('#onlyDelayed').checked, list = only ? all.filter(s => s.delayed) : all;
+  const n = st => all.filter(s => s.status === st).length;
+  $('#kpis').replaceChildren(...[['Total', all.length], ['Pending', n('pending')], ['Out for delivery', n('out_for_delivery')], ['Delivered', n('delivered')], ['Failed', n('failed')], ['Delayed', all.filter(s => s.delayed).length]].map(([l, v]) => h('div', { class: 'kpi' }, h('b', {}, v), h('span', {}, l))));
+  const cols = [...b.drivers, { id: '', name: 'Unassigned' }], el = $('#board'); el.replaceChildren();
+  for (const d of cols) {
+    const mine = list.filter(s => (s.driverId || '') === d.id).sort((a, c) => (a.due || '99').localeCompare(c.due || '99'));
+    const tot = all.filter(s => (s.driverId || '') === d.id), done = tot.filter(s => s.status === 'delivered' || s.status === 'failed').length;
+    if (!d.id && !mine.length) continue;
+    el.append(h('div', { class: 'col' }, h('h3', {}, d.name, h('span', { class: 'muted' }, `${done}/${tot.length} done`)), h('div', { class: 'bar' }, h('i', { style: `width:${tot.length ? done * 100 / tot.length : 0}%` })),
+      mine.map(s => h('div', { class: 'stop ' + s.status + (s.delayed ? ' delayed' : ''), onclick: () => openStop(s.id) },
+        h('div', { class: 'r1' }, h('span', {}, s.customer), h('span', { class: 'pill ' + s.status }, STATUS[s.status])),
+        h('small', {}, s.address), h('small', {}, `${s.shop} · ${s.orderRef}${s.due ? ' · due ' + s.due : ''}`),
+        s.delayed ? h('span', { class: 'pill delay' }, 'Delayed') : null, s.status === 'failed' ? h('small', {}, 'Reason: ' + s.failReason) : null))));
+  }
+}
+$('#onlyDelayed').onchange = () => S.board && renderBoard();
+$('#date').onchange = load;
+
+function openStop(id) {
+  const s = S.board.stops.find(x => x.id === id); if (!s) return;
+  const link = location.origin + '/t/' + s.token, closed = s.status === 'delivered' || s.status === 'failed';
+  const sel = h('select', {}, S.board.drivers.map(d => h('option', { value: d.id, selected: d.id === s.driverId }, d.name)));
+  const m = modal(h('h2', {}, s.customer), h('p', { class: 'muted' }, `${s.shop} · ${s.orderRef} · ${s.parcel || ''}`),
+    h('table', {}, [['Address', s.address], ['Phone', s.phone], ['Email', s.email], ['Due', s.due || '-'], ['Status', STATUS[s.status] + (s.statusAt ? ' at ' + hm(s.statusAt) : '')], ['Note', s.note || '-']].map(r => h('tr', {}, h('th', {}, r[0]), h('td', {}, r[1])))),
+    h('h3', { class: 'mt' }, 'History'), h('table', {}, s.history.length ? s.history.map(x => h('tr', {}, h('td', {}, hm(x.at)), h('td', {}, STATUS[x.status] || x.status), h('td', {}, [x.reason, x.note].filter(Boolean).join(' · ')), h('td', {}, x.by))) : h('tr', {}, h('td', { class: 'muted' }, 'No updates yet'))),
+    h('div', { id: 'ph' }), s.hasPhoto ? h('button', { class: 'btn ghost mt', onclick: async e => { e.target.disabled = true; const r = await fetch('/api/photo/' + s.id, { headers: { Authorization: 'Bearer ' + localStorage.getItem(KEY) } }); $('#ph').replaceChildren(h('img', { src: URL.createObjectURL(await r.blob()), style: 'max-width:100%;border-radius:10px;margin-top:10px', alt: 'Proof of delivery' })); } }, 'Show proof photo') : null,
+    h('h3', { class: 'mt' }, 'Tracking link'), h('div', { class: 'row' }, h('input', { value: link, readonly: true }), h('button', { class: 'btn ghost', onclick: () => { navigator.clipboard && navigator.clipboard.writeText(link); toast('Link copied'); } }, 'Copy'), h('a', { class: 'btn ghost', href: link, target: '_blank', rel: 'noopener', style: 'text-align:center;text-decoration:none' }, 'Open')),
+    closed ? null : [h('h3', { class: 'mt' }, 'Reassign driver'), h('div', { class: 'row' }, sel, h('button', { class: 'btn', onclick: async () => { try { await api('/api/stops/' + s.id + '/assign', { method: 'POST', body: { driverId: sel.value } }); m.remove(); load(); toast('Reassigned'); } catch (e) { toast(e.message); } } }, 'Save'))]);
+}
+
+$('#file').onchange = async e => { const f = e.target.files[0]; if (f) $('#csv').value = await f.text(); };
+$('#sample').onclick = async () => { $('#csv').value = await (await fetch('/sample/manifest.csv')).text(); };
+$('#imp').onclick = async () => {
+  try { const r = await api('/api/manifest', { method: 'POST', body: { csv: $('#csv').value } });
+    $('#impres').replaceChildren(h('b', {}, `Added ${r.added}, skipped ${r.skipped} duplicates`), r.errors.length ? h('div', { class: 'muted' }, r.errors.join(' | ')) : null); load(); } catch (e) { toast(e.message); }
+};
+$('#reseed').onclick = async () => { if (!confirm('Reset all data to the demo set?')) return; await api('/api/admin/reseed', { method: 'POST' }); toast('Demo data restored'); load(); };
+
+async function loadNotifs() {
+  const d = $('#date').value || '', list = await api('/api/notifications?date=' + d), box = $('#notifs');
+  box.replaceChildren(list.length ? h('table', {}, h('tr', {}, ['Time', 'Channel', 'To', 'Message'].map(x => h('th', {}, x))), list.map(n => h('tr', {}, h('td', {}, hm(n.at)), h('td', {}, n.channel.toUpperCase()), h('td', {}, n.to), h('td', {}, n.body)))) : h('p', { class: 'muted' }, 'No messages yet'));
+}
+async function loadReport() {
+  const d = $('#date').value || '', r = await api('/api/report?date=' + d), box = $('#report'), p = v => v == null ? '-' : v + '%';
+  box.replaceChildren(h('div', { class: 'kpis' }, [['Stops', r.total], ['Delivered', r.delivered], ['Failed', r.failed], ['Still open', r.open], ['Completion', p(r.completion)], ['Delivery rate', p(r.deliveryRate)], ['On time', p(r.onTimeRate)], ['Avg min on route', r.avgMinutesOutToDelivered == null ? '-' : r.avgMinutesOutToDelivered]].map(([l, v]) => h('div', { class: 'kpi' }, h('b', {}, v), h('span', {}, l)))),
+    h('div', { class: 'card' }, h('h3', {}, 'By driver'), h('table', {}, h('tr', {}, ['Driver', 'Stops', 'Delivered', 'Failed', 'Open', 'On time'].map(x => h('th', {}, x))), r.drivers.map(x => h('tr', {}, [x.name, x.total, x.delivered, x.failed, x.open, x.onTime].map(v => h('td', {}, v)))))),
+    h('div', { class: 'card mt' }, h('h3', {}, 'Failed deliveries by reason'), Object.keys(r.failReasons).length ? h('table', {}, Object.entries(r.failReasons).map(([k, v]) => h('tr', {}, h('td', {}, k), h('td', {}, v)))) : h('p', { class: 'muted' }, 'None')),
+    h('div', { class: 'card mt' }, h('h3', {}, 'Reliability'), h('table', {}, [['Notifications sent', r.reliability.notificationsSent], ['Duplicate notifications', r.reliability.duplicateNotifications], ['Duplicate driver updates suppressed', r.reliability.duplicateEventsSuppressed], ['Late updates ignored', r.reliability.lateEventsIgnored]].map(x => h('tr', {}, h('td', {}, x[0]), h('td', {}, x[1]))))),
+    h('button', { class: 'btn mt', onclick: async () => { const x = await fetch('/api/report.csv?date=' + d, { headers: { Authorization: 'Bearer ' + localStorage.getItem(KEY) } }); const a = h('a', { href: URL.createObjectURL(await x.blob()), download: `swiftroute-report-${d}.csv` }); document.body.append(a); a.click(); a.remove(); } }, 'Download CSV'));
+}
+
+function start() { $('#login').classList.add('hide'); $('#app').classList.remove('hide'); drawTabs(); show(); load(); connect(); }
+localStorage.getItem(KEY) ? start() : showLogin();
+</script></body></html>

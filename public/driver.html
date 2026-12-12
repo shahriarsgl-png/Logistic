@@ -1,0 +1,89 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#0b4f6c"><title>SwiftRoute · Driver</title><link rel="stylesheet" href="/style.css"></head>
+<body>
+<div id="login" class="login hide"><div class="card"><h2>Driver login</h2><select id="who"></select><input id="pin" type="password" inputmode="numeric" placeholder="PIN"><button class="btn" id="go">Start</button><p class="muted" id="lerr"></p></div></div>
+<div id="app" class="hide">
+<div class="top"><h1 id="hello">Today</h1><span class="chip" id="net">Online</span><span class="chip hide" id="q"></span><span class="sp"></span><button class="btn ghost" id="out">Sign out</button></div>
+<div class="wrap"><div class="row"><button class="btn" id="startRoute">Start route</button><button class="btn ghost" id="refresh">Refresh</button></div><p class="muted" id="sum"></p><div id="list" class="mt"></div></div></div>
+<script src="/common.js"></script>
+<script>
+const LS = k => JSON.parse(localStorage.getItem(k) || 'null'), SV = (k, v) => localStorage.setItem(k, JSON.stringify(v));
+const RANK = { pending: 0, out_for_delivery: 1, delivered: 2, failed: 2 };
+const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2, 12));
+const api = makeApi('sr_drtoken', null);
+let stops = LS('dr_stops') || [], queue = LS('dr_queue') || [], reasons = ['Customer absent', 'Wrong address', 'Refused', 'Access problem', 'Damaged parcel', 'Other'], flushing = false, retry = null;
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+
+function logout() { localStorage.removeItem('sr_drtoken'); show(false); }
+async function boot() {
+  if (localStorage.getItem('sr_drtoken')) return show(true);
+  try { const d = await api('/api/drivers'); $('#who').replaceChildren(...d.map(x => h('option', { value: x.id }, x.name))); } catch { $('#lerr').textContent = 'No connection. Try again.'; }
+  show(false);
+}
+function show(on) { $('#app').classList.toggle('hide', !on); $('#login').classList.toggle('hide', on); if (on) { $('#hello').textContent = 'Hi ' + ((LS('dr_name') || '').split(' ')[0] || 'driver'); render(); refresh(); flush(); } }
+$('#go').onclick = async () => { try { const r = await api('/api/login', { method: 'POST', body: { role: 'driver', driverId: $('#who').value, pin: $('#pin').value } }); localStorage.setItem('sr_drtoken', r.token); SV('dr_name', r.name); stops = []; queue = LS('dr_queue') || []; SV('dr_stops', []); show(true); } catch (e) { $('#lerr').textContent = e.message; } };
+$('#out').onclick = () => { if (queue.length && !confirm(queue.length + ' updates are not sent yet. Sign out anyway?')) return; logout(); };
+$('#refresh').onclick = () => refresh(true);
+
+async function refresh(manual) {
+  try { const r = await api('/api/my/stops'); stops = r.stops; reasons = r.failReasons || reasons; SV('dr_stops', stops); setNet(true); render(); } catch (e) { if (e.status === 401) return logout(); setNet(false); if (manual) toast('Offline: showing saved stops'); }
+}
+function setNet(on) { const c = $('#net'); c.textContent = on ? 'Online' : 'Offline'; c.className = 'chip ' + (on ? 'ok' : 'bad'); }
+// what the driver sees = server data + updates still waiting to be sent
+function effective() {
+  return stops.map(s => { let st = s.status, pend = false, at = s.statusAt; for (const e of queue) if (e.stopId === s.id && RANK[e.status] >= RANK[st] && e.at >= (at || 0)) { st = e.status; at = e.at; pend = true; } return { ...s, status: st, pending: pend && queue.some(e => e.stopId === s.id) }; });
+}
+function render() {
+  const list = effective().sort((a, b) => (RANK[a.status] === 2) - (RANK[b.status] === 2) || (a.due || '99').localeCompare(b.due || '99'));
+  const done = list.filter(s => RANK[s.status] === 2).length;
+  $('#sum').textContent = `${done} of ${list.length} stops done`;
+  $('#startRoute').classList.toggle('hide', !list.some(s => s.status === 'pending'));
+  const q = $('#q'); q.classList.toggle('hide', !queue.length); q.textContent = queue.length + ' to sync';
+  $('#list').replaceChildren(...(list.length ? list.map(card) : [h('p', { class: 'muted' }, 'No stops for today.')]));
+}
+function card(s) {
+  const fin = RANK[s.status] === 2;
+  return h('div', { class: 'stop ' + s.status, style: 'cursor:default;padding:12px' },
+    h('div', { class: 'r1' }, h('span', {}, s.customer), h('span', { class: 'pill ' + s.status }, STATUS[s.status])),
+    h('small', {}, s.address), h('small', {}, `${s.shop} · ${s.parcel || s.orderRef}${s.due ? ' · by ' + s.due : ''}`),
+    s.pending ? h('span', { class: 'pill sync' }, 'Waiting to sync') : null, s.status === 'failed' ? h('small', {}, 'Reason: ' + s.failReason) : null,
+    h('div', { class: 'row mt' }, s.phone ? h('a', { class: 'btn ghost', href: 'tel:' + s.phone, style: 'text-align:center;text-decoration:none' }, 'Call') : null,
+      fin ? null : [h('button', { class: 'btn ok', onclick: () => complete(s, 'delivered') }, 'Delivered'), h('button', { class: 'btn bad', onclick: () => complete(s, 'failed') }, 'Failed')]));
+}
+function complete(s, status) {
+  let photo = null; const note = h('input', { placeholder: 'Note (optional)', maxlength: 300 }), why = h('select', {}, reasons.map(r => h('option', {}, r))), prev = h('img', { class: 'hide', style: 'max-width:100%;border-radius:10px;margin-top:8px', alt: '' });
+  const file = h('input', { type: 'file', accept: 'image/*', capture: 'environment', onchange: async e => { if (e.target.files[0]) { photo = await shrink(e.target.files[0]); prev.src = photo; prev.classList.remove('hide'); } } });
+  const m = modal(h('h2', {}, status === 'delivered' ? 'Confirm delivery' : 'Delivery failed'), h('p', { class: 'muted' }, s.customer + ' · ' + s.address),
+    status === 'failed' ? [h('label', {}, 'Reason'), why] : null, h('label', { class: 'mt' }, 'Note'), note, h('label', { class: 'mt' }, 'Proof photo (optional, small)'), file, prev,
+    h('div', { class: 'row mt' }, h('button', { class: 'btn ghost', onclick: () => m.remove() }, 'Cancel'), h('button', { class: 'btn ' + (status === 'delivered' ? 'ok' : 'bad'), onclick: () => { enqueue(s.id, status, { note: note.value, reason: status === 'failed' ? why.value : '', photo }); m.remove(); } }, 'Confirm')));
+}
+async function shrink(f) {
+  const bmp = await createImageBitmap(f), sc = Math.min(1, 800 / Math.max(bmp.width, bmp.height)), c = document.createElement('canvas');
+  c.width = Math.round(bmp.width * sc); c.height = Math.round(bmp.height * sc); c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+  let q = 0.6, d = c.toDataURL('image/jpeg', q); while (d.length > 300000 && q > 0.2) { q -= 0.1; d = c.toDataURL('image/jpeg', q); } return d;
+}
+function persistQueue() { try { SV('dr_queue', queue); } catch { toast('Phone storage is full: remove the photo and retry'); return false; } return true; }
+function enqueue(stopId, status, extra = {}) {
+  const ev = { eventId: uuid(), stopId, status, at: Date.now(), ...extra };
+  queue.push(ev); if (!persistQueue()) { queue.pop(); return; } render(); flush();
+}
+$('#startRoute').onclick = () => { effective().filter(s => s.status === 'pending').forEach(s => queue.push({ eventId: uuid(), stopId: s.id, status: 'out_for_delivery', at: Date.now() })); persistQueue(); render(); flush(); };
+
+// Send queued updates in order. Same eventId is reused on every retry, so the server can drop duplicates.
+async function flush() {
+  if (flushing) return; flushing = true; clearTimeout(retry);
+  try {
+    while (queue.length) {
+      try { await api('/api/events', { method: 'POST', body: queue[0] }); queue.shift(); persistQueue(); setNet(true); render(); }
+      catch (e) {
+        if (e.status === 401) { logout(); break; }
+        if (e.status && e.status < 500) { toast('Update rejected: ' + e.message); queue.shift(); persistQueue(); render(); continue; }
+        setNet(false); retry = setTimeout(flush, 5000); break;
+      }
+    }
+  } finally { flushing = false; }
+  if (!queue.length) refresh();
+}
+window.addEventListener('online', () => { flush(); });
+setInterval(() => { if (!$('#app').classList.contains('hide')) { queue.length ? flush() : refresh(); } }, 30000);
+boot();
+</script></body></html>
