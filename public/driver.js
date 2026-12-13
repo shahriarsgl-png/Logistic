@@ -83,10 +83,11 @@ function complete(p, status) {
   const chips = h('div', { class: 'chipsel' }, reasons.map((r, i) => h('button', { type: 'button', class: i === 0 ? 'on' : '', onclick: e => { reason = r; $$('button', chips).forEach(b => b.classList.toggle('on', b === e.currentTarget)); } }, r)));
   const file = h('input', { type: 'file', accept: 'image/*', capture: 'environment', class: 'hide', onchange: async e => { if (e.target.files[0]) { try { photo = await shrink(e.target.files[0]); prev.src = photo; prev.classList.remove('hide'); } catch { toast('Could not read that photo', 'err'); } } } });
   const L = openLayer('center', [h('div', { class: 'panel-h' }, h('div', { style: 'flex:1' }, h('h2', {}, status === 'delivered' ? 'Confirm delivery' : 'Failed delivery'), h('div', { class: 'meta' }, icon('pin', 14), p.recipient + ' · ' + p.address)), h('button', { class: 'iconbtn dark', 'aria-label': 'Close', onclick: () => L.close() }, icon('x'))),
-    status === 'failed' ? [h('label', { class: 'lbl' }, 'Reason'), chips] : null, h('label', { class: 'lbl' }, status === 'failed' ? 'Failure note' : 'Delivery note (optional)'), note,
+    status === 'failed' ? [h('label', { class: 'lbl' }, 'Reason'), chips] : null, h('label', { class: 'lbl' }, status === 'failed' ? 'Failure note (note or photo required)' : 'Delivery note (optional)'), note,
     h('label', { class: 'lbl' }, 'Proof photo (optional)'), h('button', { type: 'button', class: 'btn ghost block', onclick: () => file.click() }, icon('camera', 18), photo ? 'Change photo' : 'Take or choose a photo'), file, prev,
     h('button', { class: 'btn lg block mt2 ' + (status === 'delivered' ? 'ok' : 'bad'), onclick: () => {
       if (status === 'failed' && reason === 'Other' && !note.value.trim()) return toast('Please describe the problem in the note', 'err');
+      if (status === 'failed' && !note.value.trim() && !photo) return toast('Add a note or a photo as proof', 'err');
       if (enqueue(p, { kind: 'status', status, note: note.value.trim(), reason: status === 'failed' ? reason : undefined, photo }, status === 'delivered' ? 'Delivery' : 'Failed delivery')) L.close(); } }, icon(status === 'delivered' ? 'check' : 'x', 20), 'Confirm')]);
 }
 function note(p) {

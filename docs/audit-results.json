@@ -1,0 +1,368 @@
+[
+ {
+  "id": "R1.1",
+  "name": "CSV import creates parcels (quoted commas handled)",
+  "ok": true,
+  "ev": "{\"manifestId\":1,\"filename\":\"daily.csv\",\"totalRows\":2,\"imported\":2,\"trackingNumbers\":[\"CSV-0001\",\"CSV-0002\"],\"duplicates\":[],\"errors\":[]}"
+ },
+ {
+  "id": "R1.2",
+  "name": "Re-uploading the same file creates no duplicates",
+  "ok": true,
+  "ev": "{\"manifestId\":2,\"filename\":\"daily.csv\",\"totalRows\":2,\"imported\":0,\"trackingNumbers\":[],\"duplicates\":[{\"row\":2,\"tracking\":\"CSV-0001\",\"type\":\"duplicate\""
+ },
+ {
+  "id": "R1.3",
+  "name": "Missing required columns rejected with message",
+  "ok": true,
+  "ev": "{\"error\":\"Missing required column(s): address. Download the template to see the expected format\"}"
+ },
+ {
+  "id": "R1.4",
+  "name": "CSV with UTF-8 BOM accepted",
+  "ok": true,
+  "ev": "{\"manifestId\":3,\"filename\":\"bom.csv\",\"totalRows\":1,\"imported\":1,\"trackingNumbers\":[\"BOM-0001\"],\"duplicates\":[],\"errors\":[]}"
+ },
+ {
+  "id": "R1.5",
+  "name": "Korean text (UTF-8) accepted",
+  "ok": true,
+  "ev": "{\"manifestId\":4,\"filename\":\"kr.csv\",\"totalRows\":1,\"imported\":1,\"trackingNumbers\":[\"KR-0001\"],\"duplicates\":[],\"errors\":[]"
+ },
+ {
+  "id": "R1.6",
+  "name": "Semicolon-delimited CSV (Excel in EU/KR locales)",
+  "ok": true,
+  "ev": "{\"manifestId\":5,\"filename\":\"semi.csv\",\"totalRows\":1,\"imported\":1,\"trackingNumbers\":[\"SEM-0001\"],\"duplicates\":[],\"errors\":[]}"
+ },
+ {
+  "id": "R1.7",
+  "name": "Empty file rejected cleanly",
+  "ok": true,
+  "ev": "400 {\"error\":\"The file is empty\"}"
+ },
+ {
+  "id": "R1.8",
+  "name": "Wrong file type rejected",
+  "ok": true,
+  "ev": "400 {\"error\":\"Only .csv and .xlsx files are accepted\"}"
+ },
+ {
+  "id": "R1.9",
+  "name": "Formula-injection cells are rejected or neutralised in exports",
+  "ok": true,
+  "ev": "import: {\"manifestId\":6,\"filename\":\"f.csv\",\"totalRows\":2,\"imported\":1,\"trackingNumbers\":[\"F-0001\"],\"duplicates\":[],\"errors\":[{\"r"
+ },
+ {
+  "id": "R1.10",
+  "name": ">1000 rows handled (limit enforced, no crash)",
+  "ok": true,
+  "ev": "200 imported=1000 "
+ },
+ {
+  "id": "R1.11",
+  "name": "Invalid contact rejected, lowercase tracking normalised, in-file duplicate caught",
+  "ok": true,
+  "ev": "{\"manifestId\":8,\"filename\":\"x.csv\",\"totalRows\":3,\"imported\":1,\"trackingNumbers\":[\"INV-2\"],\"duplicates\":[{\"row\":4,\"tracking\":\"INV-2\",\"type\":\"duplicate\",\"message\":\"Duplicate tracking number INV-2 (alrea"
+ },
+ {
+  "id": "R2.1",
+  "name": "Board returns parcels, drivers, statuses, delay flags",
+  "ok": true,
+  "ev": "now,today,date,parcels,drivers,activity"
+ },
+ {
+  "id": "R2.2",
+  "name": "Parcel past its due time is flagged delayed",
+  "ok": true,
+  "ev": "{\"due\":\"00:01\",\"delayed\":true}"
+ },
+ {
+  "id": "R3.1",
+  "name": "Driver sees only own assigned stops",
+  "ok": true,
+  "ev": "count=3 keys=id,trackingNumber,token,shop,orderRef,recipient,phone,email,address,description,weightKg,date,due,driverId,driverName,status,statusLabel,statusAt,attempt,failureReason,note,hasProof,isSample,delayed,createdA"
+ },
+ {
+  "id": "S1.1",
+  "name": "Valid progression applies; Out for Delivery sends notifications",
+  "ok": true,
+  "ev": "applied=true,true notifs=2"
+ },
+ {
+  "id": "S1.2",
+  "name": "Replayed event: duplicate flag, state unchanged, no second notification",
+  "ok": true,
+  "ev": "notifs for event=2 (1 SMS + 1 email expected=2)"
+ },
+ {
+  "id": "S1.3",
+  "name": "Public tracking works without login",
+  "ok": true,
+  "ev": "{\"trackingNumber\":\"CSV-0001\",\"shop\":\"Shop A\",\"description\":null,\"status\":\"delivered\",\"statusLabel\":\"Delivered\",\"attempt\""
+ },
+ {
+  "id": "S1.4",
+  "name": "Public tracking hides address/phone/email/driver",
+  "ok": true,
+  "ev": "keys=trackingNumber,shop,description,status,statusLabel,attempt,updatedAt,deliveryDate,due,estimate,delayed,recipient,stopsAhead,failure,deliveryNote,hasProof,timeline"
+ },
+ {
+  "id": "S1.5",
+  "name": "Unknown tracking token returns 404",
+  "ok": true,
+  "ev": ""
+ },
+ {
+  "id": "S1.6",
+  "name": "Lookup by tracking number + phone last 4 (wrong digits refused)",
+  "ok": true,
+  "ev": "{\"ok\":true,\"bad\":{\"error\":\"We could not find a parcel with those details. Please check the tracking number and phone digits\"}}"
+ },
+ {
+  "id": "S1.7",
+  "name": "Skipping steps (assigned -> delivered) is rejected 409",
+  "ok": true,
+  "ev": "409 {\"error\":\"Invalid status change: Assigned to Driver to Delivered. Do the steps in order\"}"
+ },
+ {
+  "id": "S1.8",
+  "name": "Late/old event never moves a parcel backwards; recorded as ignored",
+  "ok": true,
+  "ev": "{\"ok\":true,\"applied\":false,\"ignored\":true,\"parcel\":{\"id\":1,\"trackingNumber\":\"CSV-0001\",\"token\":\"4J_j"
+ },
+ {
+  "id": "S1.9",
+  "name": "Driver cannot update another driver's parcel (403)",
+  "ok": true,
+  "ev": "403"
+ },
+ {
+  "id": "S2.1",
+  "name": "Failed without reason rejected",
+  "ok": true,
+  "ev": "400 Please choose a failure reason"
+ },
+ {
+  "id": "S2.2",
+  "name": "\"Other\" without note rejected",
+  "ok": true,
+  "ev": "Please describe the problem in the note"
+ },
+ {
+  "id": "S2.3",
+  "name": "Non-JPEG/PNG photo rejected",
+  "ok": true,
+  "ev": "400 Photo must be a JPEG or PNG image"
+ },
+ {
+  "id": "S2.4",
+  "name": "File renamed as JPEG (wrong magic bytes) rejected",
+  "ok": true,
+  "ev": "400 The file content is not a valid image"
+ },
+ {
+  "id": "S2.5",
+  "name": "Oversize photo (>450KB) rejected",
+  "ok": true,
+  "ev": "413 Photo is too large (max 450 KB). Use a smaller photo"
+ },
+ {
+  "id": "S2.6",
+  "name": "Rejected failed-delivery attempts leave parcel unchanged",
+  "ok": true,
+  "ev": "out_for_delivery"
+ },
+ {
+  "id": "S2.7",
+  "name": "Failed delivery requires proof (a note or a photo)",
+  "ok": true,
+  "ev": "status=400 {\"error\":\"Add a note or a photo as proof of the failed delivery\"}"
+ },
+ {
+  "id": "S2.8",
+  "name": "Failure reason + note + proof stored and visible to dispatcher",
+  "ok": true,
+  "ev": "{\"reason\":\"Incorrect address\",\"proofs\":1}"
+ },
+ {
+  "id": "S2.9",
+  "name": "Proof image served to dispatcher only",
+  "ok": true,
+  "ev": "200/401"
+ },
+ {
+  "id": "S2.10",
+  "name": "Customer sees Failed + reason, no proof photo exposed",
+  "ok": true,
+  "ev": "{\"trackingNumber\":\"CSV-0002\",\"shop\":\"Shop A\",\"description\":null,\"status\":\"failed\",\"statusLabel\":\"Failed Delivery\",\"attempt\":1,\"updatedAt\":1797156382486,\"deliver"
+ },
+ {
+  "id": "S2.11",
+  "name": "Retry returns parcel to Assigned, attempt incremented, history kept",
+  "ok": true,
+  "ev": "{\"status\":\"assigned\",\"attempt\":2}"
+ },
+ {
+  "id": "S3.1",
+  "name": "Status history ordered and complete",
+  "ok": true,
+  "ev": "imported > assigned > picked_up > out_for_delivery > delivered > picked_up(ignored)"
+ },
+ {
+  "id": "S3.2",
+  "name": "Unassigned manifest parcel can be assigned by dispatcher",
+  "ok": true,
+  "ev": "200"
+ },
+ {
+  "id": "S3.3",
+  "name": "Delivered parcel cannot be reassigned",
+  "ok": true,
+  "ev": "409"
+ },
+ {
+  "id": "C1",
+  "name": "15 simultaneous identical events -> exactly 1 applied, 1 history row",
+  "ok": true,
+  "ev": "applied=1 rows=1 statuses=200"
+ },
+ {
+  "id": "C2",
+  "name": "Competing out-of-order updates leave a valid state and keep every event",
+  "ok": true,
+  "ev": "final=delivered events=6 resp=200,200,200"
+ },
+ {
+  "id": "C3",
+  "name": "DB guarantees no duplicate (event, recipient, channel) notification",
+  "ok": true,
+  "ev": "dupe groups=0"
+ },
+ {
+  "id": "Y1",
+  "name": "Dispatcher receives live update by SSE (well under 30 s)",
+  "ok": true,
+  "ev": "10 ms"
+ },
+ {
+  "id": "Y2",
+  "name": "Board poll reflects change immediately (fallback path)",
+  "ok": true,
+  "ev": "delivered"
+ },
+ {
+  "id": "Y3",
+  "name": "300 concurrent customer tracking requests all succeed",
+  "ok": true,
+  "ev": "253 ms total, ok=300"
+ },
+ {
+  "id": "Y4",
+  "name": "100 concurrent lookups of different tokens do not crash DB pool",
+  "ok": true,
+  "ev": "404"
+ },
+ {
+  "id": "P1",
+  "name": "Daily report totals match the database",
+  "ok": true,
+  "ev": "{\"rep\":[1010,2,0],\"db\":[1010,2,0]}"
+ },
+ {
+  "id": "P2",
+  "name": "Report has success rate, failure reasons, per-driver and on-time figures",
+  "ok": true,
+  "ev": "date,scope,totalImported,assigned,unassigned,delivered,failed,pending,outForDelivery,delayed,failedAttempts,successRate,completionRate,onTimeRate,failReasons,byHour,drivers,manifests,byStatus"
+ },
+ {
+  "id": "P3",
+  "name": "Report for a past date with no data returns zeros, not error",
+  "ok": true,
+  "ev": "200"
+ },
+ {
+  "id": "P4",
+  "name": "Invalid report date handled",
+  "ok": true,
+  "ev": "200"
+ },
+ {
+  "id": "X1",
+  "name": "All admin endpoints reject anonymous requests",
+  "ok": true,
+  "ev": "5 endpoints checked"
+ },
+ {
+  "id": "X2",
+  "name": "Driver token cannot use admin API",
+  "ok": true,
+  "ev": "401"
+ },
+ {
+  "id": "X3",
+  "name": "Admin token cannot act as driver",
+  "ok": true,
+  "ev": "401"
+ },
+ {
+  "id": "X4",
+  "name": "Tampered token rejected",
+  "ok": true,
+  "ev": "401"
+ },
+ {
+  "id": "X5",
+  "name": "Malformed JSON gives clean 4xx without stack trace",
+  "ok": true,
+  "ev": "400 {\"error\":\"Invalid request body\"}"
+ },
+ {
+  "id": "X6",
+  "name": "Oversized body refused (413)",
+  "ok": true,
+  "ev": "413"
+ },
+ {
+  "id": "X7",
+  "name": "SQL injection attempt harmless (parameterised queries)",
+  "ok": true,
+  "ev": "200"
+ },
+ {
+  "id": "X8",
+  "name": "Pages carry no inline script (CSP blocks injected markup)",
+  "ok": true,
+  "ev": "csp present"
+ },
+ {
+  "id": "X9",
+  "name": "Brute-force login is rate limited (429)",
+  "ok": true,
+  "ev": "5 blocked"
+ },
+ {
+  "id": "X10",
+  "name": "Query-string tokens accepted ONLY on the SSE stream",
+  "ok": true,
+  "ev": "401"
+ },
+ {
+  "id": "X11",
+  "name": "Public demo-links endpoint exposes only sample parcels",
+  "ok": true,
+  "ev": "[]"
+ },
+ {
+  "id": "X12",
+  "name": "Unknown page returns branded 404",
+  "ok": true,
+  "ev": "404"
+ },
+ {
+  "id": "X13",
+  "name": "Health endpoint checks database",
+  "ok": true,
+  "ev": "{\"ok\":true,\"time\":\"2026-12-13T10:06:23.625Z\"}"
+ }
+]
