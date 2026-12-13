@@ -1,6 +1,0 @@
-tracking_number,shop,order_ref,recipient,phone,email,address,description,weight,driver,due
-PS-48101,Han River Books,HR-9001,Dong Hyun Oh,010-7000-1101,donghyun@example.com,"5 Pine St, Zone A",Books (3),2.4,,14:00
-PS-48102,Han River Books,HR-9002,Eun Bi Seo,010-7000-1102,eunbi@example.com,"8 Pine St, Zone A",Notebook set,0.8,Minjun Kim,12:00-15:00
-PS-48103,Han River Books,HR-9003,Jun Seo Baek,010-7000-1103,,"21 Lake Ave, Zone B",Atlas,1.9,Seoyeon Park,16:00
-PS-48104,Han River Books,HR-9004,Ka Yeon Moon,,kayeon@example.com,"34 Lake Ave, Zone B",Stationery box,1.1,,17:30
-PS-48105,Han River Books,HR-9005,Soo Ah Lee,010-7000-1105,sooah@example.com,"2 Hill Rd, Zone C",Comics (6),2.0,,15:00

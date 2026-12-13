@@ -1,41 +1,5 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Track your parcel · SwiftRoute</title><link rel="stylesheet" href="/style.css"></head>
-<body>
-<header class="appbar"><span data-brand=""></span><span class="sp"></span><span class="chip" id="upd">Loading…</span></header>
-<main class="parcel"><div class="card" id="box"><div class="empty">Loading your parcel…</div></div>
-<p class="foot"><a href="/">Track another parcel</a></p></main>
-<script src="/common.js"></script>
-<script>
-const token = location.pathname.split('/').pop(); let etag = null, last = null;
-const HEAD = { pending: ['Scheduled', 'Your parcel is registered and waiting for its delivery run.'], out_for_delivery: ['On its way', 'Your driver is out delivering.'],
-  delivered: ['Delivered', 'Your parcel has arrived. Thank you!'], failed: ['Delivery attempt failed', 'We could not hand over your parcel this time.'] };
-function render(d) {
-  const st = d.status, fin = st === 'delivered' || st === 'failed', bad = st === 'failed', box = $('#box');
-  let sub = HEAD[st][1];
-  if (st === 'out_for_delivery') sub = (d.ahead === 0 ? 'You are the next stop.' : d.ahead > 0 ? `${d.ahead} stop${d.ahead > 1 ? 's' : ''} before yours.` : HEAD[st][1]) + (d.due ? ` Expected by ${d.due}.` : '');
-  if (st === 'pending' && d.due) sub += ` Expected by ${d.due} on ${d.date}.`;
-  const step = (label, on, link, isBad, ic) => h('div', { class: 'step' + (on ? ' on' : '') + (link ? ' link' : '') + (isBad ? ' bad' : '') }, h('i', {}, on ? icon(ic, 15) : null), label);
-  const rows = [['Order', d.orderRef], ['Sold by', d.shop], ['Parcel', d.parcel || '-'], ['Delivery date', d.date]];
-  if (d.due && !fin) rows.push(['Expected by', d.due]); if (d.driver) rows.push(['Your driver', d.driver]);
-  if (st === 'delivered' && d.updatedAt) rows.push(['Delivered at', hm(d.updatedAt)]); if (bad) rows.push(['Reason', d.failReason]);
-  fill(box,
-    h('div', { class: 'status-hero' }, h('div', { class: 'status-ic ' + st }, icon({ pending: 'clock', out_for_delivery: 'truck', delivered: 'check', failed: 'alert' }[st], 34)), h('h2', {}, HEAD[st][0]), h('p', { class: 'muted mt' }, `Hi ${d.customer}. ${sub}`)),
-    h('div', { class: 'steps' }, step('Scheduled', true, st !== 'pending', false, 'check'), step('Out for delivery', st !== 'pending', fin, false, 'truck'), step(bad ? 'Failed' : 'Delivered', fin, false, bad, bad ? 'x' : 'check')),
-    d.delayed && !fin ? h('div', { class: 'notice' }, icon('clock', 18), 'Running a little late. Thanks for your patience.') : null,
-    bad ? h('div', { class: 'notice' }, icon('alert', 18), 'We will contact you to arrange a new delivery.') : null,
-    d.proof ? h('div', { class: 'notice', style: 'background:var(--ok-bg);color:var(--ok)' }, icon('check', 18), 'Proof of delivery recorded by the driver.') : null,
-    h('h4', { class: 'muted mt2', style: 'font-size:13px;text-transform:uppercase;letter-spacing:.05em' }, 'Details'),
-    h('dl', { class: 'info mt' }, rows.map(r => [h('dt', {}, r[0]), h('dd', {}, r[1])])),
-    d.timeline.length ? [h('h4', { class: 'muted mt2', style: 'font-size:13px;text-transform:uppercase;letter-spacing:.05em' }, 'Updates'), h('ul', { class: 'tl mt' }, d.timeline.slice().reverse().map(t => h('li', { class: t.status }, STATUS[t.status], h('small', {}, hm(t.at)))))] : null);
-}
-async function load() {
-  try {
-    const r = await fetch('/api/track/' + encodeURIComponent(token), { headers: etag ? { 'If-None-Match': etag } : {} });
-    if (r.status === 304) last = Date.now();
-    else if (r.status === 404) { $('#box').replaceChildren(h('div', { class: 'empty' }, icon('search', 30), h('h2', {}, 'Link not found'), h('p', { class: 'mt' }, 'Please check the link in your message, or '), h('a', { class: 'btn mt', href: '/' }, 'Search by order number')), ); $('#upd').textContent = ''; return; }
-    else { etag = r.headers.get('ETag'); render(await r.json()); last = Date.now(); }
-    $('#upd').textContent = 'Updated ' + hm(last); $('#upd').className = 'chip ok';
-  } catch { $('#upd').textContent = 'Offline, retrying…'; $('#upd').className = 'chip bad'; }
-}
-(function loop() { if (!document.hidden) load(); setTimeout(loop, 15000 + Math.random() * 10000); })();
-document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
-</script></body></html>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#0b2c4f"><link rel="icon" type="image/png" sizes="32x32" href="/brand/favicon-32.png"><link rel="icon" type="image/png" sizes="16x16" href="/brand/favicon-16.png"><link rel="apple-touch-icon" href="/brand/apple-touch-icon.png"><link rel="manifest" href="/manifest.webmanifest"><link rel="stylesheet" href="/style.css"><title>Track your parcel · SwiftRoute Logistic</title><meta name="robots" content="noindex"></head>
+<body><header class="appbar"><span data-brand=""></span><span class="sp"></span><span class="chip" id="upd">Loading…</span></header>
+<main class="parcel"><div class="card" id="box"><div class="empty"><span id="ld"></span><b>Loading your parcel…</b></div></div>
+<p class="foot"><a href="/">Track another parcel</a> · This page updates automatically</p></main>
+<script src="/common.js"></script><script src="/parcel.js"></script></body></html>
