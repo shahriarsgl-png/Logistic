@@ -51,7 +51,7 @@ function strip(list) { return h('div', { class: 'strip' }, list.length ? list.ma
 // ---------- dashboard ----------
 const dash = {
   mount() {
-    fill($('#main'), head('Dashboard', 'Live overview of deliveries for the selected date'), h('div', { class: 'kpis', id: 'kpis' }), h('div', { class: 'pipe', id: 'pipe' }),
+    fill($('#main'), head('Dashboard', 'Live overview of deliveries for the selected date'), h('div', { id: 'hint' }), h('div', { class: 'kpis', id: 'kpis' }), h('div', { class: 'pipe', id: 'pipe' }),
       h('div', { class: 'grid3' }, card('Driver routes and delivery stops', 'route', h('div', { class: 'lanes', id: 'lanes' })),
         h('div', { class: 'lanes' }, card('Live activity', 'bell', h('div', { class: 'feed', id: 'feed' })), card('Deliveries by hour', 'chart', h('div', { id: 'hours' })))));
   },
@@ -72,6 +72,8 @@ const dash = {
     const un = P.filter(p => !p.driverId && !isFinal(p));
     if (un.length) lanes.push(h('div', { class: 'lane' }, h('div', { class: 'lane-h' }, h('div', { class: 'avatar', style: 'background:var(--warn)' }, '?'), h('div', { style: 'flex:1' }, h('b', {}, 'Unassigned'), h('span', { class: 'seen' }, un.length + ' parcel(s) waiting for a driver')), h('button', { class: 'btn sm', onclick: () => goParcels('imported') }, 'Assign')), strip(un)));
     fill($('#lanes'), lanes.length ? lanes : empty('package', 'No parcels for this date', 'Import a manifest to get started.'));
+    const ad = S.data.anyDates;
+    fill($('#hint'), (!S.data.parcels.length && ad && ad.count) ? h('div', { class: 'notice warn', role: 'status', style: 'display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:12px 16px;border-radius:12px;background:#fff7e0;border:1px solid #f5a623;color:#0a2342;margin-bottom:14px' }, h('b', {}, 'No parcels on ' + S.data.date + '.'), h('span', {}, ad.count + ' parcels exist on other dates (latest ' + ad.latest + ').'), h('button', { class: 'btn teal sm', onclick: () => { $('#date').value = ad.latest; load(true); } }, 'Show ' + ad.latest), h('button', { class: 'btn sm', onclick: () => { location.hash = '#/import'; } }, 'Import a manifest or load sample data')) : '');
     fill($('#feed'), S.data.activity.length ? S.data.activity.slice(0, 12).map(a => {
       const label = a.kind === 'note' ? 'Driver note' : a.kind === 'import' ? 'Imported' : a.kind === 'assign' ? 'Assigned' : a.kind === 'retry' ? 'Retry scheduled' : LABEL[a.status] || a.kind, c = !a.applied ? 'warn' : a.status || 'imported';
       return h('div', { class: 'fi', onclick: () => openParcel(a.parcelId), style: `--c:var(--${c === 'warn' ? 'warn' : c});--c-bg:var(--${c === 'warn' ? 'warn-bg' : c + '-bg'})` }, h('span', { class: 'fic' }, icon(a.kind === 'note' ? 'note' : SICON[a.status] || 'list', 16)),
