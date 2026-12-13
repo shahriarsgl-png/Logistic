@@ -1,249 +1,147 @@
 'use strict';
-const express = require('express'), crypto = require('crypto'), path = require('path'), fs = require('fs');
-const store = require('./lib/store');
+const express = require('express');
+const crypto = require('crypto');
+const path = require('path');
+const db = require('./lib/db');
+const svc = require('./lib/service');
 const seed = require('./lib/seed');
-const { parseCSV } = require('./lib/csv');
+const auth = require('./lib/auth');
+const { STATUSES, LABEL, FAIL_REASONS } = require('./lib/status');
+const { dateStr } = require('./lib/time');
 
-const PORT = process.env.PORT || 3000;
-const TZ = process.env.TZ_NAME || 'Asia/Seoul';
-const DISPATCHER_PASSWORD = process.env.DISPATCHER_PASSWORD || 'dispatch123';
-const RANK = { pending: 0, out_for_delivery: 1, delivered: 2, failed: 2 };
-const FAIL_REASONS = ['Customer absent', 'Wrong address', 'Refused', 'Access problem', 'Damaged parcel', 'Other'];
-
-const fmtDate = (ms = Date.now()) => new Date(ms).toLocaleDateString('en-CA', { timeZone: TZ });
-const fmtHM = (ms = Date.now()) => new Date(ms).toLocaleTimeString('en-GB', { timeZone: TZ, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
-const nowMin = () => { const [h, m] = fmtHM().split(':').map(Number); return h * 60 + m; };
-const isFinal = s => s.status === 'delivered' || s.status === 'failed';
-const isDelayed = s => !isFinal(s) && !!s.due && (s.date < fmtDate() || (s.date === fmtDate() && fmtHM() > s.due));
-const clean = (v, n = 200) => String(v == null ? '' : v).replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, n);
-
-const db = store.init(() => seed.build(fmtDate(), nowMin()));
-db.lastSeen = db.lastSeen || {};
-// Demo convenience: after a restart on a new day (Render free plan sleeps and restarts), load a fresh demo day. Set DEMO_SEED=off in real use.
-if (process.env.DEMO_SEED !== 'off' && !db.stops.some(s => s.date === fmtDate())) { seed.addDemoDay(db, fmtDate(), nowMin()); store.save(); }
-const app = express();
-app.disable('x-powered-by');
-app.set('trust proxy', 1);
-app.use(express.json({ limit: '1mb' }));
-app.get('/health', (req, res) => res.json({ ok: true, time: new Date().toISOString(), stops: db.stops.length }));
-
-// ---------- auth ----------
-function auth(role) {
-  return (req, res, next) => {
-    const t = (req.headers.authorization || '').replace(/^Bearer /, '') || req.query.token;
-    const s = t && db.sessions[t];
-    if (!s || (role && role !== 'any' && s.role !== role)) return res.status(401).json({ error: 'unauthorized' });
-    req.session = s; next();
-  };
-}
-const safeEq = (a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && crypto.timingSafeEqual(x, y); };
-app.get('/api/drivers', (req, res) => res.json(db.drivers.map(d => ({ id: d.id, name: d.name }))));
-app.post('/api/login', (req, res) => {
-  const { role, password, driverId, pin } = req.body || {};
-  let session = null;
-  if (role === 'dispatcher' && safeEq(password || '', DISPATCHER_PASSWORD)) session = { role: 'dispatcher' };
-  if (role === 'driver') { const d = db.drivers.find(x => x.id === driverId); if (d && safeEq(pin || '', d.pin)) session = { role: 'driver', driverId: d.id, name: d.name }; }
-  if (!session) return res.status(401).json({ error: 'Wrong credentials' });
-  const token = crypto.randomBytes(18).toString('base64url');
-  db.sessions[token] = { ...session, at: Date.now() }; store.save();
-  res.json({ token, ...session });
-});
-
-// ---------- live push (SSE) ----------
-const clients = new Set();
-app.get('/api/stream', auth('dispatcher'), (req, res) => {
-  res.set({ 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
-  res.flushHeaders(); res.write('retry: 3000\n\n'); clients.add(res);
-  req.on('close', () => clients.delete(res));
-});
-const broadcast = () => { for (const c of clients) c.write('data: ' + Date.now() + '\n\n'); };
-setInterval(() => { for (const c of clients) c.write(': hb\n\n'); }, 15000).unref();
-
-// ---------- notifications (simulated SMS + email, exactly once per stop+status) ----------
-function notify(stop, status, base) {
-  const key = stop.id + ':' + status;
-  if (db.notifKeys[key]) return;
-  db.notifKeys[key] = 1;
-  const first = stop.customer.split(' ')[0], link = base + '/t/' + stop.token;
-  const text = {
-    pending: `Hi ${first}, your ${stop.shop} parcel is scheduled for delivery on ${stop.date}. Track it: ${link}`,
-    out_for_delivery: `Hi ${first}, your ${stop.shop} parcel is out for delivery${stop.due ? ' (expected by ' + stop.due + ')' : ''}. Track it: ${link}`,
-    delivered: `Hi ${first}, your ${stop.shop} parcel was delivered at ${fmtHM(stop.statusAt)}. Thank you! ${link}`,
-    failed: `Hi ${first}, we could not deliver your ${stop.shop} parcel (${stop.failReason || 'delivery problem'}). We will contact you to reschedule. ${link}`
-  }[status];
-  const now = Date.now();
-  if (stop.phone) db.notifs.push({ id: 'N' + (db.notifs.length + 1), stopId: stop.id, date: stop.date, status, channel: 'sms', to: stop.phone, body: text, at: now });
-  if (stop.email) db.notifs.push({ id: 'N' + (db.notifs.length + 1), stopId: stop.id, date: stop.date, status, channel: 'email', to: stop.email, body: text, at: now });
-}
+const PROD = process.env.NODE_ENV === 'production';
+const ADMIN_USER = process.env.ADMIN_USER || 'admin';
+const ADMIN_PASSWORD = process.env.DISPATCHER_PASSWORD || process.env.ADMIN_PASSWORD || (PROD ? '' : 'admin123');
 const baseUrl = req => process.env.PUBLIC_URL || (req.headers['x-forwarded-proto'] || req.protocol) + '://' + req.headers.host;
+const ah = fn => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
+const SCOPES = ['all', 'real', 'sample'];
+const scopeOf = q => (SCOPES.includes(q) ? q : 'all');
+const dateOf = q => (/^\d{4}-\d{2}-\d{2}$/.test(String(q)) ? String(q) : q === 'all' ? 'all' : dateStr());
 
-// ---------- views ----------
-const view = s => ({ id: s.id, date: s.date, shop: s.shop, orderRef: s.orderRef, customer: s.customer, phone: s.phone, email: s.email, address: s.address,
-  parcel: s.parcel, driverId: s.driverId, due: s.due, token: s.token, status: s.status, statusAt: s.statusAt, failReason: s.failReason || '',
-  note: s.note || '', hasPhoto: !!s.hasPhoto, delayed: isDelayed(s), history: s.history });
-const counter = date => (db.counters[date] = db.counters[date] || { dupEvents: 0, lateEvents: 0 });
+function createApp() {
+  const app = express();
+  app.set('trust proxy', 1); app.disable('x-powered-by');
 
-app.get('/api/board', auth('dispatcher'), (req, res) => {
-  const date = clean(req.query.date, 10) || fmtDate();
-  res.json({ now: Date.now(), today: fmtDate(), date, drivers: db.drivers.map(d => ({ id: d.id, name: d.name, lastSeen: db.lastSeen[d.id] || null })), stops: db.stops.filter(s => s.date === date).map(view), failReasons: FAIL_REASONS });
-});
-app.get('/api/my/stops', auth('driver'), (req, res) => {
-  db.lastSeen[req.session.driverId] = Date.now();
-  const date = clean(req.query.date, 10) || fmtDate();
-  res.json({ now: Date.now(), date, driver: req.session.name, failReasons: FAIL_REASONS, stops: db.stops.filter(s => s.driverId === req.session.driverId && s.date === date).map(view) });
-});
-
-// ---------- manifest import (idempotent: same shop+orderRef+date never duplicates) ----------
-const pick = (o, keys) => { for (const k of keys) if (o[k]) return o[k]; return ''; };
-function normDue(v) { const m = String(v || '').match(/(\d{1,2}):(\d{2})/g); if (!m) return ''; const [h, mi] = m[m.length - 1].split(':'); return h.padStart(2, '0') + ':' + mi; }
-app.post('/api/manifest', auth('dispatcher'), (req, res) => {
-  const body = req.body || {};
-  const rows = Array.isArray(body.rows) ? body.rows : parseCSV(body.csv);
-  const base = baseUrl(req); let added = 0, skipped = 0; const errors = [];
-  const load = id => db.stops.filter(s => s.driverId === id && !isFinal(s)).length;
-  rows.forEach((r, i) => {
-    const o = {}; for (const k of Object.keys(r)) o[k.toLowerCase().replace(/[^a-z0-9]/g, '')] = r[k];
-    const shop = clean(pick(o, ['shop', 'partner', 'store'])), orderRef = clean(pick(o, ['orderref', 'order', 'orderid', 'ref']));
-    const customer = clean(pick(o, ['customer', 'customername', 'name'])), address = clean(pick(o, ['address', 'deliveryaddress']));
-    const date = clean(pick(o, ['date', 'deliverydate'])) || fmtDate();
-    if (!shop || !orderRef || !customer || !address) { errors.push(`Row ${i + 2}: shop, order_ref, customer and address are required`); return; }
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) { errors.push(`Row ${i + 2}: date must be YYYY-MM-DD`); return; }
-    if (db.stops.some(s => s.shop === shop && s.orderRef === orderRef && s.date === date)) { skipped++; return; }
-    const wanted = clean(pick(o, ['driver', 'drivername'])).toLowerCase();
-    let d = db.drivers.find(x => x.name.toLowerCase() === wanted || x.id.toLowerCase() === wanted);
-    if (!d) d = db.drivers.slice().sort((a, b) => load(a.id) - load(b.id))[0];
-    const stop = { id: 'S' + (++db.seq), date, shop, orderRef, customer, phone: clean(pick(o, ['phone', 'mobile']), 30), email: clean(pick(o, ['email'])),
-      address, parcel: clean(pick(o, ['parcel', 'item', 'description'])), driverId: d.id, driverIds: [d.id], due: normDue(pick(o, ['due', 'window', 'eta', 'deliveryby'])),
-      token: crypto.randomBytes(8).toString('base64url'), status: 'pending', statusAt: 0, history: [] };
-    db.stops.push(stop); notify(stop, 'pending', base); added++;
+  app.use((req, res, next) => {
+    res.set({ 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer', 'Cross-Origin-Opener-Policy': 'same-origin',
+      'Permissions-Policy': 'camera=(self), microphone=(), geolocation=()',
+      'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'" });
+    if (req.secure) res.set('Strict-Transport-Security', 'max-age=15552000');
+    if (req.path.startsWith('/api/')) res.set('Cache-Control', 'no-store');
+    next();
   });
-  store.save(); broadcast();
-  res.json({ added, skipped, errors });
-});
+  app.use((req, res, next) => express.json({ limit: req.path === '/api/admin/manifest' ? '4mb' : '1mb' })(req, res, next));
 
-// ---------- status events: idempotent + order-safe ----------
-app.post('/api/events', auth('any'), (req, res) => {
-  const b = req.body || {};
-  const eventId = clean(b.eventId, 80), status = clean(b.status, 30), stop = db.stops.find(s => s.id === b.stopId);
-  if (!eventId || !stop || !(status in RANK) || status === 'pending') return res.status(400).json({ error: 'invalid event' });
-  if (req.session.role === 'driver' && !(stop.driverIds || [stop.driverId]).includes(req.session.driverId)) return res.status(403).json({ error: 'not your stop' });
-  const c = counter(stop.date);
-  if (req.session.driverId) db.lastSeen[req.session.driverId] = Date.now();
-  if (db.events[eventId]) { c.dupEvents++; store.save(); return res.json({ ok: true, duplicate: true, stop: view(stop) }); }
-  const now = Date.now();
-  let at = Number(b.at) || now; if (at > now + 60000) at = now;
-  db.events[eventId] = { stopId: stop.id, status, at, ts: now };
-  let applied = false;
-  const newer = at >= (stop.statusAt || 0), ok = RANK[status] >= RANK[stop.status];
-  if (newer && ok && !(RANK[stop.status] === 2 && RANK[status] < 2)) {
-    applied = true; stop.status = status; stop.statusAt = at;
-    if (status === 'out_for_delivery') stop.outAt = at;
-    stop.failReason = status === 'failed' ? (FAIL_REASONS.includes(b.reason) ? b.reason : 'Other') : '';
-    stop.note = clean(b.note, 300);
-    if (typeof b.photo === 'string' && b.photo.startsWith('data:image/jpeg;base64,') && b.photo.length < 450000) { store.savePhoto(stop.id, b.photo); stop.hasPhoto = true; }
-    stop.history.push({ status, at, note: stop.note, reason: stop.failReason, by: req.session.name || req.session.role });
-    notify(stop, status, baseUrl(req));
-    trackCache.delete(stop.token);
-  } else { c.lateEvents++; stop.history.push({ status: 'ignored_late:' + status, at, note: 'Arrived out of order, not applied', by: req.session.name || req.session.role }); }
-  store.save(); if (applied) broadcast();
-  res.json({ ok: true, applied, duplicate: false, stop: view(stop) });
-});
+  app.get('/health', ah(async (req, res) => { await db.query('SELECT 1'); res.json({ ok: true, time: new Date().toISOString() }); }));
+  app.get('/api/config', (req, res) => res.json({ statuses: STATUSES, labels: LABEL, failReasons: FAIL_REASONS, today: dateStr() }));
 
-app.post('/api/stops/:id/assign', auth('dispatcher'), (req, res) => {
-  const stop = db.stops.find(s => s.id === req.params.id), d = db.drivers.find(x => x.id === (req.body || {}).driverId);
-  if (!stop || !d) return res.status(400).json({ error: 'invalid' });
-  if (isFinal(stop)) return res.status(409).json({ error: 'Stop already closed' });
-  stop.driverId = d.id; if (!stop.driverIds.includes(d.id)) stop.driverIds.push(d.id);
-  stop.history.push({ status: 'reassigned', at: Date.now(), note: 'Assigned to ' + d.name, by: 'dispatcher' });
-  store.save(); broadcast(); res.json({ ok: true, stop: view(stop) });
-});
-app.get('/api/photo/:id', auth('dispatcher'), (req, res) => {
-  const p = store.photoPath(String(req.params.id).replace(/[^A-Za-z0-9]/g, ''));
-  fs.existsSync(p) ? res.sendFile(p) : res.status(404).end();
-});
-app.get('/api/notifications', auth('dispatcher'), (req, res) => {
-  const date = clean(req.query.date, 10) || fmtDate();
-  res.json(db.notifs.filter(n => n.date === date).slice(-300).reverse());
-});
-
-// ---------- public tracking (no login, cached, tiny payload) ----------
-const trackCache = new Map();
-const STEPS = ['pending', 'out_for_delivery', 'final'];
-app.get('/api/track/:token', (req, res) => {
-  const tk = String(req.params.token).slice(0, 40);
-  let hit = trackCache.get(tk);
-  if (!hit || Date.now() - hit.at > 10000) {
-    const s = db.stops.find(x => x.token === tk);
-    let body = null;
-    if (s) {
-      const num = x => parseInt(x.id.slice(1), 10), drv = db.drivers.find(d => d.id === s.driverId);
-      const ahead = isFinal(s) ? null : db.stops.filter(x => x.driverId === s.driverId && x.date === s.date && !isFinal(x) && x.id !== s.id &&
-        ((x.due || '99') < (s.due || '99') || ((x.due || '99') === (s.due || '99') && num(x) < num(s)))).length;
-      body = JSON.stringify({ shop: s.shop, orderRef: s.orderRef, parcel: s.parcel, customer: s.customer.split(' ')[0], date: s.date, due: s.due, status: s.status,
-        failReason: s.failReason || '', delayed: isDelayed(s), updatedAt: s.statusAt || null, ahead, driver: s.status === 'out_for_delivery' && drv ? drv.name.split(' ')[0] : '',
-        proof: s.status === 'delivered' && !!(s.hasPhoto || s.note), timeline: s.history.filter(h => RANK[h.status] !== undefined).map(h => ({ status: h.status, at: h.at })) });
+  // ----- auth -----
+  const loginLimit = auth.limiter(10, 10 * 60 * 1000);
+  app.get('/api/auth/drivers', ah(async (req, res) => res.json((await db.query('SELECT id, name FROM drivers WHERE active ORDER BY name')).rows)));
+  app.post('/api/auth/login', ah(async (req, res) => {
+    const b = req.body || {}, key = req.ip + ':' + (b.role || '') + ':' + (b.driverId || b.username || '');
+    if (!loginLimit(key)) return res.status(429).json({ error: 'Too many attempts. Please wait a few minutes and try again.' });
+    if (b.role === 'admin') {
+      if (ADMIN_PASSWORD && auth.safeEq(b.username || '', ADMIN_USER) && auth.safeEq(b.password || '', ADMIN_PASSWORD)) return res.json({ token: auth.sign({ r: 'admin', n: ADMIN_USER }), role: 'admin', name: ADMIN_USER });
+    } else if (b.role === 'driver') {
+      const d = (await db.query('SELECT id, name, pin_hash FROM drivers WHERE id = $1 AND active', [parseInt(b.driverId, 10) || 0])).rows[0];
+      if (d && auth.checkPin(b.pin || '', d.pin_hash)) return res.json({ token: auth.sign({ r: 'driver', d: d.id, n: d.name }), role: 'driver', name: d.name, driverId: d.id });
     }
-    hit = { at: Date.now(), body, etag: body ? '"' + crypto.createHash('md5').update(body).digest('hex').slice(0, 16) + '"' : null };
-    if (trackCache.size > 5000) trackCache.clear();
-    trackCache.set(tk, hit);
-  }
-  if (!hit.body) return res.status(404).json({ error: 'Tracking link not found' });
-  res.set({ 'Cache-Control': 'public, max-age=5', ETag: hit.etag, 'Content-Type': 'application/json' });
-  if (req.headers['if-none-match'] === hit.etag) return res.status(304).end();
-  res.send(hit.body);
-});
-app.get('/t/:token', (req, res) => res.sendFile(path.join(__dirname, 'public', 'parcel.html')));
+    res.status(401).json({ error: 'Wrong username, password or PIN' });
+  }));
 
-// customers without the link can find their parcel with order number + last 4 digits of the phone (rate limited)
-const lookupHits = new Map();
-app.post('/api/lookup', (req, res) => {
-  const now = Date.now(), hits = (lookupHits.get(req.ip) || []).filter(t => now - t < 600000);
-  if (hits.length >= 20) return res.status(429).json({ error: 'Too many attempts. Please try again in a few minutes.' });
-  hits.push(now); lookupHits.set(req.ip, hits); if (lookupHits.size > 5000) lookupHits.clear();
-  const ref = clean((req.body || {}).ref, 60).toLowerCase(), p4 = String((req.body || {}).phone4 || '').replace(/\D/g, '');
-  if (!ref || p4.length !== 4) return res.status(400).json({ error: 'Enter your order number and the last 4 digits of your phone number.' });
-  const hit = db.stops.filter(s => s.orderRef.toLowerCase() === ref && String(s.phone || '').replace(/\D/g, '').endsWith(p4)).sort((a, b) => b.date.localeCompare(a.date))[0];
-  if (!hit) return res.status(404).json({ error: 'We could not find a parcel with those details. Please check the order number and phone digits.' });
-  res.json({ token: hit.token });
-});
-app.get('/api/demo-links', (req, res) => {
-  if (process.env.DEMO_SEED === 'off') return res.json([]);
-  res.json(db.stops.filter(s => s.date === fmtDate()).slice(0, 3).map(s => ({ ref: s.orderRef, phone4: String(s.phone).replace(/\D/g, '').slice(-4) })));
-});
+  // ----- public: customer tracking (no login) -----
+  const cache = new Map();
+  svc.bus.on('change', () => cache.clear());
+  app.get('/api/track/:token', ah(async (req, res) => {
+    const tk = String(req.params.token).slice(0, 60); let hit = cache.get(tk);
+    if (!hit || Date.now() - hit.at > 5000) {
+      const data = await svc.publicTrack(tk), body = data ? JSON.stringify(data) : null;
+      hit = { at: Date.now(), body, etag: body ? '"' + crypto.createHash('sha1').update(body).digest('hex').slice(0, 16) + '"' : null };
+      if (cache.size > 5000) cache.clear(); cache.set(tk, hit);
+    }
+    if (!hit.body) return res.status(404).json({ error: 'Tracking link not found' });
+    res.set({ 'Cache-Control': 'public, max-age=3', ETag: hit.etag, 'Content-Type': 'application/json' });
+    if (req.headers['if-none-match'] === hit.etag) return res.status(304).end();
+    res.send(hit.body);
+  }));
+  const lookupLimit = auth.limiter(20, 10 * 60 * 1000);
+  app.post('/api/lookup', ah(async (req, res) => {
+    if (!lookupLimit(req.ip)) return res.status(429).json({ error: 'Too many attempts. Please try again in a few minutes.' });
+    res.json({ token: await svc.lookup((req.body || {}).tracking, (req.body || {}).phone4) });
+  }));
+  app.get('/api/demo-links', ah(async (req, res) => {
+    const r = await db.query(`SELECT tracking_number, right(regexp_replace(recipient_phone,'\\D','','g'),4) AS p4 FROM parcels WHERE is_sample AND recipient_phone IS NOT NULL ORDER BY id LIMIT 4`);
+    res.json(r.rows.map(x => ({ tracking: x.tracking_number, phone4: x.p4 })));
+  }));
 
-// ---------- daily report ----------
-function buildReport(date) {
-  const ss = db.stops.filter(s => s.date === date), del = ss.filter(s => s.status === 'delivered'), fail = ss.filter(s => s.status === 'failed');
-  const onTime = del.filter(s => !s.due || fmtHM(s.statusAt) <= s.due).length;
-  const mins = del.filter(s => s.outAt).map(s => (s.statusAt - s.outAt) / 60000);
-  const reasons = {}; fail.forEach(s => { reasons[s.failReason] = (reasons[s.failReason] || 0) + 1; });
-  const nots = db.notifs.filter(n => n.date === date), seen = new Map(); let dupNotifs = 0;
-  nots.forEach(n => { const k = n.stopId + n.status + n.channel; if (seen.has(k)) dupNotifs++; seen.set(k, 1); });
-  const byHour = {}; del.concat(fail).forEach(s => { const hr = fmtHM(s.statusAt).slice(0, 2); byHour[hr] = byHour[hr] || { delivered: 0, failed: 0 }; byHour[hr][s.status]++; });
-  const pct = (a, b) => b ? Math.round(a * 1000 / b) / 10 : null;
-  return { date, total: ss.length, delivered: del.length, failed: fail.length, open: ss.length - del.length - fail.length, delayedOpen: ss.filter(isDelayed).length,
-    deliveryRate: pct(del.length, del.length + fail.length), onTimeRate: pct(onTime, del.length), completion: pct(del.length + fail.length, ss.length),
-    avgMinutesOutToDelivered: mins.length ? Math.round(mins.reduce((a, b) => a + b, 0) / mins.length) : null,
-    drivers: db.drivers.map(d => { const m = ss.filter(s => s.driverId === d.id), dd = m.filter(s => s.status === 'delivered'), ff = m.filter(s => s.status === 'failed');
-      return { id: d.id, name: d.name, total: m.length, delivered: dd.length, failed: ff.length, open: m.length - dd.length - ff.length, onTime: dd.filter(s => !s.due || fmtHM(s.statusAt) <= s.due).length }; }),
-    failReasons: reasons, byHour,
-    reliability: { notificationsSent: nots.length, duplicateNotifications: dupNotifs, duplicateEventsSuppressed: counter(date).dupEvents, lateEventsIgnored: counter(date).lateEvents } };
+  // ----- admin / dispatcher -----
+  const admin = auth.need('admin');
+  const sse = new Set();
+  svc.bus.on('change', e => { for (const r of sse) r.write('data: ' + JSON.stringify(e) + '\n\n'); });
+  setInterval(() => { for (const r of sse) r.write(': hb\n\n'); }, 15000).unref();
+  app.get('/api/admin/stream', (req, res, next) => { req.allowQueryToken = true; next(); }, admin, (req, res) => {
+    res.set({ 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
+    res.flushHeaders(); res.write('retry: 3000\n\n'); sse.add(res); req.on('close', () => sse.delete(res));
+  });
+  app.get('/api/admin/board', admin, ah(async (req, res) => res.json(await svc.board({ date: dateOf(req.query.date), scope: scopeOf(req.query.scope) }))));
+  app.get('/api/admin/parcels/:id', admin, ah(async (req, res) => res.json(await svc.parcelDetail(parseInt(req.params.id, 10) || 0))));
+  app.get('/api/admin/proofs/:id', admin, ah(async (req, res) => {
+    const r = (await db.query('SELECT mime, data FROM proofs WHERE id = $1', [parseInt(req.params.id, 10) || 0])).rows[0];
+    if (!r) return res.status(404).json({ error: 'Not found' });
+    res.set({ 'Content-Type': r.mime, 'Content-Disposition': 'inline', 'Cache-Control': 'private, max-age=300' }).send(r.data);
+  }));
+  const actor = req => req.user.n || 'admin';
+  app.post('/api/admin/parcels/:id/assign', admin, ah(async (req, res) => res.json(await svc.assign({ parcelId: parseInt(req.params.id, 10) || 0, driverId: parseInt(req.body.driverId, 10), requestId: req.body.requestId, actor: actor(req), base: baseUrl(req) }))));
+  app.post('/api/admin/parcels/:id/retry', admin, ah(async (req, res) => res.json(await svc.retry({ parcelId: parseInt(req.params.id, 10) || 0, driverId: parseInt(req.body.driverId, 10) || null, requestId: req.body.requestId, actor: actor(req), base: baseUrl(req) }))));
+  app.post('/api/admin/bulk-assign', admin, ah(async (req, res) => res.json({ results: await svc.bulkAssign({ ids: req.body.ids, driverId: parseInt(req.body.driverId, 10) || null, auto: !!req.body.auto, actor: actor(req), base: baseUrl(req) }) })));
+  app.post('/api/admin/manifest', admin, ah(async (req, res) => {
+    const b = req.body || {}; if (!b.data && b.csv == null && !b.rows) return res.status(400).json({ error: 'Choose a file to import' });
+    res.json(await svc.importManifest({ filename: b.filename, data: b.data, csv: b.csv, rows: Array.isArray(b.rows) ? b.rows.slice(0, 1000) : null, shop: b.shop, actor: actor(req), base: baseUrl(req) }));
+  }));
+  app.get('/api/admin/manifests', admin, ah(async (req, res) => res.json((await db.query('SELECT id, filename, shop, uploaded_by, total_rows, imported_count, duplicate_count, error_count, is_sample, created_at FROM manifests ORDER BY id DESC LIMIT 30')).rows
+    .map(m => ({ id: m.id, filename: m.filename, shop: m.shop, by: m.uploaded_by, total: m.total_rows, imported: m.imported_count, duplicates: m.duplicate_count, errors: m.error_count, isSample: m.is_sample, at: new Date(m.created_at).getTime() })))));
+  app.get('/api/admin/notifications', admin, ah(async (req, res) => res.json(await svc.notifications({ date: dateOf(req.query.date), scope: scopeOf(req.query.scope), channel: req.query.channel, status: req.query.status, q: req.query.q }))));
+  app.get('/api/admin/report', admin, ah(async (req, res) => res.json(await svc.report({ date: dateOf(req.query.date) === 'all' ? dateStr() : dateOf(req.query.date), scope: scopeOf(req.query.scope) }))));
+  app.get('/api/admin/report.csv', admin, ah(async (req, res) => {
+    const d = dateOf(req.query.date) === 'all' ? dateStr() : dateOf(req.query.date);
+    res.set({ 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="swiftroute-report-${d}.csv"` }).send(await svc.reportCsv({ date: d, scope: scopeOf(req.query.scope) }));
+  }));
+  app.post('/api/admin/drivers', admin, ah(async (req, res) => res.json(await svc.createDriver(req.body || {}))));
+  app.post('/api/admin/sample', admin, ah(async (req, res) => {
+    if (req.body.action === 'clear') return res.json(await seed.clearSample());
+    if (req.body.action === 'load') return res.json(await seed.seedSample(baseUrl(req)));
+    res.status(400).json({ error: 'Unknown action' });
+  }));
+
+  // ----- driver -----
+  const driver = auth.need('driver');
+  const me = req => ({ id: req.user.d, name: req.user.n });
+  app.get('/api/driver/parcels', driver, ah(async (req, res) => res.json({ now: Date.now(), today: dateStr(), driver: req.user.n, failReasons: FAIL_REASONS, parcels: await svc.driverParcels(req.user.d, dateOf(req.query.date) === 'all' ? dateStr() : dateOf(req.query.date)) })));
+  app.post('/api/driver/events', driver, ah(async (req, res) => res.json(await svc.driverEvent(me(req), req.body, baseUrl(req)))));
+
+  // ----- pages -----
+  const page = f => (req, res) => res.sendFile(path.join(__dirname, 'public', f));
+  app.get(['/dispatcher', '/admin'], page('admin.html'));
+  app.get('/t/:token', page('parcel.html'));
+  app.use(express.static(path.join(__dirname, 'public'), { extensions: ['html'], maxAge: '5m' }));
+  app.use('/api', (req, res) => res.status(404).json({ error: 'Not found' }));
+  app.use((req, res) => res.status(404).sendFile(path.join(__dirname, 'public', '404.html')));
+  app.use((err, req, res, next) => { // eslint-disable-line no-unused-vars
+    if (err.type === 'entity.too.large') return res.status(413).json({ error: 'The request is too large' });
+    if (err.type === 'entity.parse.failed') return res.status(400).json({ error: 'Invalid request body' });
+    if (err.status && err.status < 500) return res.status(err.status).json({ error: err.message });
+    console.error(err); res.status(500).json({ error: 'Something went wrong on our side. Please try again.' });
+  });
+  return app;
 }
-app.get('/api/report', auth('dispatcher'), (req, res) => res.json(buildReport(clean(req.query.date, 10) || fmtDate())));
-app.get('/api/report.csv', auth('dispatcher'), (req, res) => {
-  const date = clean(req.query.date, 10) || fmtDate();
-  const q = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
-  const lines = [['date', 'order_ref', 'shop', 'customer', 'driver', 'due', 'status', 'status_time', 'fail_reason', 'note'].join(',')];
-  db.stops.filter(s => s.date === date).forEach(s => lines.push([date, s.orderRef, s.shop, s.customer, (db.drivers.find(d => d.id === s.driverId) || {}).name, s.due, s.status, s.statusAt ? fmtHM(s.statusAt) : '', s.failReason, s.note].map(q).join(',')));
-  res.set({ 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="swiftroute-report-${date}.csv"` }).send(lines.join('\n'));
-});
 
-app.post('/api/admin/reseed', auth('dispatcher'), (req, res) => {
-  const keep = db.sessions; for (const k of Object.keys(db)) delete db[k];
-  Object.assign(db, seed.build(fmtDate(), nowMin())); db.sessions = keep; store.clearPhotos(); trackCache.clear(); store.save(); broadcast();
-  res.json({ ok: true, stops: db.stops.length });
-});
-
-app.use(express.static(path.join(__dirname, 'public'), { extensions: ['html'] }));
-app.use((req, res) => res.status(404).json({ error: 'Not found' }));
-app.listen(PORT, () => console.log(`SwiftRoute listening on :${PORT} (tz ${TZ})`));
+async function main() {
+  if (PROD && !ADMIN_PASSWORD) console.warn('DISPATCHER_PASSWORD is not set: admin login is disabled');
+  const applied = await db.migrate(); if (applied.length) console.log('Migrations applied:', applied.join(', '));
+  await seed.bootData(process.env.PUBLIC_URL || 'http://localhost:' + (process.env.PORT || 3000));
+  const port = process.env.PORT || 3000;
+  createApp().listen(port, () => console.log(`SwiftRoute Logistic listening on :${port}`));
+}
+if (require.main === module) main().catch(e => { console.error('Startup failed:', e.message); process.exit(1); });
+module.exports = { createApp };

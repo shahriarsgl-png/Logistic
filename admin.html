@@ -1,0 +1,11 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#0b2c4f"><meta name="robots" content="noindex"><link rel="icon" type="image/png" sizes="32x32" href="/brand/favicon-32.png"><link rel="icon" type="image/png" sizes="16x16" href="/brand/favicon-16.png"><link rel="apple-touch-icon" href="/brand/apple-touch-icon.png"><link rel="stylesheet" href="/style.css"><title>Dispatcher · SwiftRoute Logistic</title></head>
+<body>
+<div id="login" class="authwrap hide"><form class="authcard" id="lf"><img class="logo" src="/brand/logo-full.png" alt="SwiftRoute Logistic"><h2>Dispatcher sign in</h2><p class="muted">Staff only. Customers do not need to sign in to track a parcel.</p>
+<label class="lbl" for="un">Username</label><input id="un" value="admin" autocomplete="username" required><label class="lbl" for="pw">Password</label><input id="pw" type="password" autocomplete="current-password" required>
+<button class="btn lg block mt" id="go" type="submit">Sign in</button><p class="err" id="lerr" role="alert"></p><p class="small muted" style="text-align:center"><a href="/">Back to parcel tracking</a></p></form></div>
+<div id="app" class="hide">
+<header class="appbar"><span data-brand="Dispatcher"></span><span class="sp"></span><span class="chip" id="live">Connecting…</span>
+<select id="scope" aria-label="Data scope" title="Show real data, sample data, or both"><option value="all">Real + sample data</option><option value="real">Real data only</option><option value="sample">Sample data only</option></select>
+<input id="date" type="date" aria-label="Date"><button class="iconbtn" id="refresh" title="Refresh" aria-label="Refresh"></button><button class="iconbtn" id="out" title="Sign out" aria-label="Sign out"></button></header>
+<div class="shell"><aside class="side"><nav class="nav" id="nav" aria-label="Main"></nav><div class="foot">Live updates arrive within seconds. Customers see the same data on their tracking page.</div></aside><main class="main" id="main"></main></div></div>
+<script src="/common.js"></script><script src="/admin.js"></script></body></html>

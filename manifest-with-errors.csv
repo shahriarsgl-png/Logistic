@@ -1,0 +1,6 @@
+tracking_number,shop,order_ref,recipient,phone,email,address,description,weight,driver,due
+PS-49101,Han River Books,HR-9101,Tae Min Ko,010-7100-2201,taemin@example.com,"9 Oak St, Zone A",Board game,1.5,,14:00
+PS-49102,Han River Books,HR-9102,,010-7100-2202,,"11 Oak St, Zone A",Puzzle,0.9,,
+PS-49101,Han River Books,HR-9103,Duplicate Row,010-7100-2203,,"13 Oak St, Zone A",Cards,0.2,,
+PS-49104,Han River Books,HR-9104,Min Jae Yu,010-7100-2204,not-an-email,"15 Oak St, Zone A",Poster tube,0.7,,
+PS-49105,Han River Books,HR-9105,Rae Won Jo,010-7100-2205,,"17 Oak St, Zone A",Mug,0.6,Nobody Here,

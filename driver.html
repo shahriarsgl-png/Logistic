@@ -1,0 +1,13 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#0b2c4f"><meta name="robots" content="noindex"><link rel="icon" type="image/png" sizes="32x32" href="/brand/favicon-32.png"><link rel="icon" type="image/png" sizes="16x16" href="/brand/favicon-16.png"><link rel="apple-touch-icon" href="/brand/apple-touch-icon.png"><link rel="manifest" href="/manifest.webmanifest"><link rel="stylesheet" href="/style.css"><title>Driver · SwiftRoute Logistic</title></head>
+<body>
+<div id="login" class="authwrap hide"><form class="authcard" id="lf"><img class="logo" src="/brand/logo-full.png" alt="SwiftRoute Logistic"><h2>Driver sign in</h2><p class="muted">Choose your name and enter your PIN.</p>
+<label class="lbl" for="who">Driver</label><select id="who"></select><label class="lbl" for="pin">PIN</label><input id="pin" type="password" inputmode="numeric" autocomplete="off" required>
+<button class="btn lg block mt" type="submit">Start my day</button><p class="err" id="lerr" role="alert"></p><p class="small muted" style="text-align:center"><a href="/">Back to parcel tracking</a></p></form></div>
+<div id="app" class="hide">
+<header class="appbar"><span data-brand="Driver"></span><span class="sp"></span><span class="chip ok" id="net">Online</span><span class="chip warn hide" id="q"></span><button class="iconbtn" id="out" title="Sign out" aria-label="Sign out"></button></header>
+<div class="banner hide" id="offline"></div>
+<main class="container narrow">
+<div class="card"><div class="dtop"><div class="ring" id="ring"></div><div><h3 id="hello" style="font-size:18px"></h3><div class="mini mt" id="mini"></div></div></div>
+<div class="row mt" id="bulk"></div></div>
+<div class="dtabs" id="tabs"></div><div id="list"></div></main></div>
+<script src="/common.js"></script><script src="/driver.js"></script></body></html>

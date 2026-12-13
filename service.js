@@ -1,0 +1,279 @@
+'use strict';
+const crypto = require('crypto');
+const { EventEmitter } = require('events');
+const db = require('./db');
+const { STATUSES, LABEL, NEXT, RANK, FAIL_REASONS, isFinal } = require('./status');
+const notify = require('./notify');
+const { TZ, dateStr, hm } = require('./time');
+const { readTable, validateRows, canonicalize } = require('./manifest');
+const { hashPin } = require('./auth');
+
+const bus = new EventEmitter();
+const http = (status, message) => Object.assign(new Error(message), { status });
+const clean = (v, n = 300) => String(v == null ? '' : v).replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, n);
+const uid = () => crypto.randomUUID();
+const ms = d => (d ? new Date(d).getTime() : null);
+const isDelayed = p => !isFinal(p.status) && !!p.due_time && (p.delivery_date < dateStr() || (p.delivery_date === dateStr() && hm() > p.due_time));
+const PARCEL_SQL = 'SELECT p.*, d.name AS driver_name FROM parcels p LEFT JOIN drivers d ON d.id = p.driver_id';
+
+function view(p) {
+  return { id: p.id, trackingNumber: p.tracking_number, token: p.token, shop: p.shop, orderRef: p.order_ref, recipient: p.recipient_name, phone: p.recipient_phone, email: p.recipient_email,
+    address: p.address, description: p.description, weightKg: p.weight_kg, date: p.delivery_date, due: p.due_time, driverId: p.driver_id, driverName: p.driver_name || null,
+    status: p.status, statusLabel: LABEL[p.status], statusAt: ms(p.status_at), attempt: p.attempt, failureReason: p.failure_reason, note: p.delivery_note, hasProof: p.has_proof,
+    isSample: p.is_sample, delayed: isDelayed(p), createdAt: ms(p.created_at) };
+}
+const eventView = e => ({ id: e.id, eventId: e.event_id, kind: e.kind, status: e.status, statusLabel: LABEL[e.status] || null, from: e.from_status, attempt: e.attempt, at: ms(e.occurred_at),
+  receivedAt: ms(e.received_at), actor: e.actor, note: e.note, reason: e.reason, applied: e.applied, detail: e.detail });
+const changed = (what, id) => bus.emit('change', { what, id });
+
+async function lockParcel(c, id) {
+  const r = await c.query('SELECT p.*, d.name AS driver_name FROM parcels p LEFT JOIN drivers d ON d.id = p.driver_id WHERE p.id = $1 FOR UPDATE OF p', [id]);
+  return r.rows[0];
+}
+// Insert a history row. Returns false when this event_id was already stored (duplicate submission).
+async function addEvent(c, e) {
+  const r = await c.query(
+    `INSERT INTO parcel_events(event_id, parcel_id, kind, status, from_status, attempt, occurred_at, actor, driver_id, note, reason, applied, detail)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) ON CONFLICT (event_id) DO NOTHING`,
+    [e.eventId, e.parcelId, e.kind, e.status || null, e.from || null, e.attempt || 1, e.at || new Date(), e.actor || null, e.driverId || null, e.note || null, e.reason || null, e.applied !== false, e.detail || null]);
+  return r.rowCount === 1;
+}
+
+// ---------- manifest import ----------
+async function importManifest({ filename, data, csv, rows, shop, actor, base, sample = false, at = null }) {
+  const table = rows ? { filename: filename || 'api-import', rows: rows.map((r, i) => ({ _row: i + 2, ...canonicalize(r) })) } : await readTable({ filename, data, csv });
+  const { valid, rejected } = validateRows(table.rows, { defaultShop: clean(shop, 80), defaultDate: dateStr() });
+  const out = await db.tx(async c => {
+    const mid = (await c.query('INSERT INTO manifests(filename, shop, uploaded_by, total_rows, is_sample) VALUES ($1,$2,$3,$4,$5) RETURNING id',
+      [table.filename, clean(shop, 80) || '(from file)', actor, table.rows.length, sample])).rows[0].id;
+    const existing = new Set((await c.query('SELECT tracking_number FROM parcels WHERE tracking_number = ANY($1)', [valid.map(v => v.tracking)])).rows.map(r => r.tracking_number));
+    const drivers = (await c.query('SELECT id, name FROM drivers WHERE active')).rows;
+    const problems = [...rejected], imported = [];
+    for (const v of valid) {
+      if (existing.has(v.tracking)) { problems.push({ row: v.row, tracking: v.tracking, type: 'duplicate', message: `Tracking number ${v.tracking} already exists (imported earlier)` }); continue; }
+      let drv = null;
+      if (v.driverName) { drv = drivers.find(d => d.name.toLowerCase() === v.driverName.toLowerCase()); if (!drv) { problems.push({ row: v.row, tracking: v.tracking, type: 'invalid', message: `Driver "${v.driverName}" does not exist` }); continue; } }
+      const ts = at ? new Date(at) : new Date();
+      const ins = await c.query(
+        `INSERT INTO parcels(tracking_number, token, shop, order_ref, recipient_name, recipient_phone, recipient_email, address, description, weight_kg, delivery_date, due_time, manifest_id, is_sample, status_at, created_at, updated_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$15,$15) ON CONFLICT (tracking_number) DO NOTHING RETURNING *`,
+        [v.tracking, crypto.randomBytes(16).toString('base64url'), v.shop, v.orderRef || null, v.recipient, v.phone || null, v.email || null, v.address, v.description || null, v.weight, v.date, v.due, mid, sample, ts]);
+      if (!ins.rowCount) { problems.push({ row: v.row, tracking: v.tracking, type: 'duplicate', message: `Tracking number ${v.tracking} was imported at the same moment by another upload` }); continue; }
+      const p = ins.rows[0], evId = `import:${mid}:${p.id}`;
+      await addEvent(c, { eventId: evId, parcelId: p.id, kind: 'import', status: 'imported', attempt: 1, at: ts, actor, note: `Imported from ${table.filename} (row ${v.row})` });
+      await notify.queue(c, p, evId, 'imported', base);
+      if (drv) await assignInTx(c, p.id, drv.id, { actor, base, eventId: `assign:${mid}:${p.id}`, at: new Date(ts.getTime() + 1000) });
+      imported.push(p.tracking_number);
+    }
+    problems.sort((a, b) => a.row - b.row);
+    const dups = problems.filter(p => p.type === 'duplicate'), errs = problems.filter(p => p.type !== 'duplicate');
+    await c.query('UPDATE manifests SET imported_count=$2, duplicate_count=$3, error_count=$4, problems=$5 WHERE id=$1', [mid, imported.length, dups.length, errs.length, JSON.stringify(problems.slice(0, 300))]);
+    return { manifestId: mid, filename: table.filename, totalRows: table.rows.length, imported: imported.length, trackingNumbers: imported, duplicates: dups, errors: errs };
+  });
+  changed('import');
+  return out;
+}
+
+// ---------- assignment / retry ----------
+async function assignInTx(c, parcelId, driverId, o = {}) {
+  const p = await lockParcel(c, parcelId); if (!p) throw http(404, 'Parcel not found');
+  if (p.status === 'delivered') throw http(409, 'Delivered parcels cannot be reassigned');
+  const d = (await c.query('SELECT id, name FROM drivers WHERE id = $1 AND active', [driverId])).rows[0]; if (!d) throw http(400, 'Driver not found');
+  const retry = p.status === 'failed';
+  if (!retry && p.driver_id === d.id && p.status !== 'imported') return { changed: false, parcel: view(p) };
+  const attempt = retry ? p.attempt + 1 : p.attempt, eventId = o.eventId || `assign:${uid()}`, when = o.at ? new Date(o.at) : new Date();
+  const fresh = await addEvent(c, { eventId, parcelId: p.id, kind: retry ? 'retry' : 'assign', status: 'assigned', from: p.status, attempt, at: when, actor: o.actor, driverId: d.id,
+    note: `${retry ? 'Retry scheduled. ' : ''}Assigned to ${d.name}` });
+  if (!fresh) return { changed: false, duplicate: true, parcel: view(p) };
+  const up = (await c.query(`UPDATE parcels SET driver_id=$2, status='assigned', status_at=$3, attempt=$4, failure_reason=NULL, delivery_note=NULL, updated_at=now() WHERE id=$1 RETURNING *`, [p.id, d.id, when, attempt])).rows[0];
+  const np = { ...up, driver_name: d.name };
+  if (retry) await notify.queue(c, np, eventId, 'retry', o.base);
+  return { changed: true, retry, parcel: view(np) };
+}
+async function assign({ parcelId, driverId, requestId, actor, base }) {
+  const r = await db.tx(c => assignInTx(c, parcelId, driverId, { actor, base, eventId: requestId ? `assign:${clean(requestId, 60)}:${parcelId}` : null }));
+  if (r.changed) changed('assign', parcelId); return r;
+}
+async function retry({ parcelId, driverId, requestId, actor, base }) {
+  const cur = (await db.query('SELECT status, driver_id FROM parcels WHERE id = $1', [parcelId])).rows[0];
+  if (!cur) throw http(404, 'Parcel not found'); if (cur.status !== 'failed') throw http(409, 'Only failed deliveries can be retried');
+  return assign({ parcelId, driverId: driverId || cur.driver_id, requestId, actor, base });
+}
+async function bulkAssign({ ids, driverId, auto, actor, base }) {
+  if (!Array.isArray(ids) || !ids.length) throw http(400, 'Select at least one parcel');
+  const out = await db.tx(async c => {
+    const res = [];
+    for (const id of ids.slice(0, 500).map(Number).filter(Boolean)) {
+      let did = driverId;
+      if (auto) did = (await c.query(`SELECT d.id FROM drivers d LEFT JOIN parcels p ON p.driver_id = d.id AND p.status NOT IN ('delivered','failed') WHERE d.active GROUP BY d.id ORDER BY count(p.id), d.id LIMIT 1`)).rows[0]?.id;
+      if (!did) throw http(400, 'No active driver available');
+      try { const r = await assignInTx(c, id, did, { actor, base }); res.push({ id, ok: true, changed: r.changed }); }
+      catch (e) { if (!e.status) throw e; res.push({ id, ok: false, error: e.message }); }
+    }
+    return res;
+  });
+  changed('assign'); return out;
+}
+
+// ---------- driver events ----------
+function validatePhoto(s) {
+  if (s.length > 650000) throw http(413, 'Photo is too large (max 450 KB). Use a smaller photo');
+  const m = /^data:(image\/(?:jpeg|png));base64,([A-Za-z0-9+/=]+)$/.exec(s); if (!m) throw http(400, 'Photo must be a JPEG or PNG image');
+  const buf = Buffer.from(m[2], 'base64');
+  if (buf.length < 100) throw http(400, 'Photo is empty or corrupted'); if (buf.length > 450 * 1024) throw http(413, 'Photo is too large (max 450 KB). Use a smaller photo');
+  const jpeg = buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff, png = buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47;
+  if ((m[1] === 'image/jpeg' && !jpeg) || (m[1] === 'image/png' && !png)) throw http(400, 'The file content is not a valid image');
+  return { mime: m[1], buf };
+}
+async function driverEvent(driver, body, base, opts = {}) {
+  body = body || {};
+  const eventId = clean(body.eventId, 80); if (!/^[\w.:-]{8,80}$/.test(eventId)) throw http(400, 'eventId is required');
+  const parcelId = parseInt(body.parcelId, 10); if (!parcelId) throw http(400, 'parcelId is required');
+  const kind = body.kind === 'note' ? 'note' : 'status', note = clean(body.note, 300), now = Date.now();
+  let at = Number(body.at) || now; if (!(at > now - 7 * 864e5)) at = now; if (at > now) at = now;
+  const photo = body.photo ? validatePhoto(String(body.photo)) : null;
+  const out = await db.tx(async c => {
+    const p = await lockParcel(c, parcelId); if (!p) throw http(404, 'Parcel not found');
+    if (p.driver_id !== driver.id) throw http(403, 'This parcel is not assigned to you');
+    if (!opts.trusted) await c.query('UPDATE drivers SET last_seen = now() WHERE id = $1', [driver.id]);
+    if ((await c.query('SELECT 1 FROM parcel_events WHERE event_id = $1', [eventId])).rowCount) return { ok: true, duplicate: true, applied: false, parcel: view(p) };
+    const prevAt = new Date(p.status_at).getTime(), occurred = new Date(opts.trusted ? at : Math.max(at, prevAt));
+    if (kind === 'note') {
+      if (!note) throw http(400, 'Please write a note');
+      await addEvent(c, { eventId, parcelId, kind: 'note', status: p.status, attempt: p.attempt, at: occurred, actor: driver.name, driverId: driver.id, note });
+      return { ok: true, applied: true, note: true, parcel: view(p) };
+    }
+    const to = clean(body.status, 30);
+    if (!STATUSES.includes(to) || to === 'imported' || to === 'assigned') throw http(400, 'Invalid status');
+    if (RANK[to] <= RANK[p.status]) { // parcel already moved past this step: keep the record, change nothing
+      await addEvent(c, { eventId, parcelId, kind: 'status', status: to, from: p.status, attempt: p.attempt, at: occurred, actor: driver.name, driverId: driver.id, note, applied: false, detail: `Ignored: parcel was already ${LABEL[p.status]}` });
+      return { ok: true, applied: false, ignored: true, parcel: view(p) };
+    }
+    if (!NEXT[p.status].includes(to)) throw http(409, `Invalid status change: ${LABEL[p.status]} to ${LABEL[to]}. Do the steps in order`);
+    let reason = null;
+    if (to === 'failed') {
+      reason = clean(body.reason, 60); if (!FAIL_REASONS.includes(reason)) throw http(400, 'Please choose a failure reason');
+      if (reason === 'Other' && !note) throw http(400, 'Please describe the problem in the note');
+    }
+    const up = (await c.query(`UPDATE parcels SET status=$2, status_at=$3, failure_reason=$4, delivery_note=$5, updated_at=now() WHERE id=$1 RETURNING *`,
+      [parcelId, to, occurred, reason, isFinal(to) ? (note || null) : p.delivery_note])).rows[0];
+    const np = { ...up, driver_name: p.driver_name };
+    await addEvent(c, { eventId, parcelId, kind: 'status', status: to, from: p.status, attempt: p.attempt, at: occurred, actor: driver.name, driverId: driver.id, note, reason });
+    if (photo) {
+      await c.query('INSERT INTO proofs(parcel_id, event_id, mime, size_bytes, data) VALUES ($1,$2,$3,$4,$5)', [parcelId, eventId, photo.mime, photo.buf.length, photo.buf]);
+      np.has_proof = (await c.query('UPDATE parcels SET has_proof = true WHERE id = $1 RETURNING has_proof', [parcelId])).rows[0].has_proof;
+    }
+    await notify.queue(c, np, eventId, to, base, { reason });
+    return { ok: true, applied: true, parcel: view(np) };
+  });
+  if (out.applied) changed('status', parcelId); else if (!out.duplicate) changed('event', parcelId);
+  return out;
+}
+
+// ---------- read models ----------
+function scopeSql(scope, params, where) {
+  if (scope === 'real') where.push('NOT p.is_sample'); else if (scope === 'sample') where.push('p.is_sample');
+}
+async function board({ date, scope }) {
+  const where = [], params = [];
+  if (date && date !== 'all') { params.push(date); where.push(`p.delivery_date = $${params.length}`); }
+  scopeSql(scope, params, where); const W = where.length ? 'WHERE ' + where.join(' AND ') : '';
+  const rows = (await db.query(`${PARCEL_SQL} ${W} ORDER BY COALESCE(p.due_time,'99:99'), p.id LIMIT 3000`, params)).rows;
+  const drivers = (await db.query('SELECT id, name, phone, active, last_seen FROM drivers ORDER BY id')).rows.map(d => ({ id: d.id, name: d.name, phone: d.phone, active: d.active, lastSeen: ms(d.last_seen) }));
+  const act = (await db.query(`SELECT e.*, p.tracking_number FROM parcel_events e JOIN parcels p ON p.id = e.parcel_id ${W} ORDER BY e.id DESC LIMIT 25`, params)).rows
+    .map(e => ({ ...eventView(e), trackingNumber: e.tracking_number, parcelId: e.parcel_id }));
+  return { now: Date.now(), today: dateStr(), date: date || dateStr(), parcels: rows.map(view), drivers, activity: act };
+}
+async function parcelDetail(id) {
+  const p = (await db.query(`${PARCEL_SQL} WHERE p.id = $1`, [id])).rows[0]; if (!p) throw http(404, 'Parcel not found');
+  const ev = (await db.query('SELECT * FROM parcel_events WHERE parcel_id = $1 ORDER BY id', [id])).rows;
+  const nt = (await db.query('SELECT * FROM notifications WHERE parcel_id = $1 ORDER BY id', [id])).rows;
+  const pr = (await db.query('SELECT id, event_id, mime, size_bytes, created_at FROM proofs WHERE parcel_id = $1 ORDER BY id', [id])).rows;
+  return { parcel: view(p), events: ev.map(eventView), notifications: nt.map(notifView), proofs: pr.map(x => ({ id: x.id, eventId: x.event_id, mime: x.mime, size: x.size_bytes, at: ms(x.created_at) })) };
+}
+const notifView = n => ({ id: n.id, eventId: n.event_id, parcelId: n.parcel_id, channel: n.channel, recipient: n.recipient, trigger: n.trigger_status, subject: n.subject, body: n.body,
+  status: n.delivery_status, failure: n.failure_reason, createdAt: ms(n.created_at), sentAt: ms(n.sent_at), trackingNumber: n.tracking_number, recipientName: n.recipient_name });
+async function notifications({ date, scope, channel, status, q }) {
+  const where = [], params = [];
+  if (date && date !== 'all') { params.push(date); where.push(`p.delivery_date = $${params.length}`); }
+  scopeSql(scope, params, where);
+  if (channel === 'sms' || channel === 'email') { params.push(channel); where.push(`n.channel = $${params.length}`); }
+  if (['queued', 'sent', 'failed'].includes(status)) { params.push(status); where.push(`n.delivery_status = $${params.length}`); }
+  if (q) { params.push('%' + clean(q, 60).toLowerCase() + '%'); where.push(`(lower(p.tracking_number) LIKE $${params.length} OR lower(n.recipient) LIKE $${params.length} OR lower(p.recipient_name) LIKE $${params.length})`); }
+  const rows = (await db.query(`SELECT n.*, p.tracking_number, p.recipient_name FROM notifications n JOIN parcels p ON p.id = n.parcel_id ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY n.id DESC LIMIT 500`, params)).rows;
+  return rows.map(notifView);
+}
+
+async function report({ date, scope }) {
+  date = date || dateStr();
+  const where = ['p.delivery_date = $1'], params = [date]; scopeSql(scope, params, where); const W = 'WHERE ' + where.join(' AND ');
+  const rows = (await db.query(`${PARCEL_SQL} ${W} LIMIT 5000`, params)).rows;
+  const ev = (await db.query(`SELECT e.status, e.reason, to_char(e.occurred_at AT TIME ZONE '${TZ.replace(/[^A-Za-z_\/+-]/g, '')}', 'HH24') AS hh FROM parcel_events e JOIN parcels p ON p.id = e.parcel_id ${W} AND e.applied AND e.kind = 'status' AND e.status IN ('delivered','failed')`, params)).rows;
+  const mw = ['(created_at AT TIME ZONE $2)::date = $1::date']; if (scope === 'real') mw.push('NOT is_sample'); else if (scope === 'sample') mw.push('is_sample');
+  const mf = (await db.query(`SELECT count(*)::int AS n, COALESCE(sum(imported_count),0)::int AS imp FROM manifests WHERE ${mw.join(' AND ')}`, [date, TZ])).rows[0];
+  const n = s => rows.filter(p => p.status === s).length, delivered = n('delivered'), failed = n('failed'), open = rows.filter(p => !isFinal(p.status)).length;
+  const onTime = p => p.status === 'delivered' && (!p.due_time || hm(ms(p.status_at)) <= p.due_time), pct = (a, b) => (b ? Math.round(a * 1000 / b) / 10 : null);
+  const failReasons = {}, byHour = {};
+  ev.forEach(e => { if (e.status === 'failed') failReasons[e.reason || 'Other'] = (failReasons[e.reason || 'Other'] || 0) + 1; (byHour[e.hh] = byHour[e.hh] || { delivered: 0, failed: 0 })[e.status]++; });
+  const drivers = (await db.query('SELECT id, name FROM drivers ORDER BY id')).rows.map(d => {
+    const m = rows.filter(p => p.driver_id === d.id), dd = m.filter(p => p.status === 'delivered'), ff = m.filter(p => p.status === 'failed');
+    return { id: d.id, name: d.name, assigned: m.length, delivered: dd.length, failed: ff.length, open: m.length - dd.length - ff.length, onTime: m.filter(onTime).length, successRate: pct(dd.length, dd.length + ff.length) };
+  }).filter(d => d.assigned);
+  return { date, scope: scope || 'all', totalImported: rows.length, assigned: rows.filter(p => p.driver_id).length, unassigned: rows.filter(p => !p.driver_id).length, delivered, failed, pending: open,
+    outForDelivery: n('out_for_delivery'), delayed: rows.filter(isDelayed).length, failedAttempts: ev.filter(e => e.status === 'failed').length,
+    successRate: pct(delivered, delivered + failed), completionRate: pct(delivered + failed, rows.length), onTimeRate: pct(rows.filter(onTime).length, delivered),
+    failReasons, byHour, drivers, manifests: { uploads: mf.n, parcelsImported: mf.imp }, byStatus: Object.fromEntries(STATUSES.map(s => [s, n(s)])) };
+}
+async function reportCsv({ date, scope }) {
+  const where = ['p.delivery_date = $1'], params = [date || dateStr()]; scopeSql(scope, params, where);
+  const rows = (await db.query(`${PARCEL_SQL} WHERE ${where.join(' AND ')} ORDER BY p.id`, params)).rows;
+  const q = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+  return [['date', 'tracking_number', 'shop', 'recipient', 'driver', 'status', 'attempt', 'status_time', 'failure_reason', 'note', 'sample'].join(',')]
+    .concat(rows.map(p => [p.delivery_date, p.tracking_number, p.shop, p.recipient_name, p.driver_name, LABEL[p.status], p.attempt, new Date(p.status_at).toISOString(), p.failure_reason, p.delivery_note, p.is_sample ? 'yes' : 'no'].map(q).join(','))).join('\n');
+}
+
+// ---------- public tracking ----------
+async function publicTrack(token) {
+  const p = (await db.query('SELECT * FROM parcels WHERE token = $1', [String(token).slice(0, 60)])).rows[0]; if (!p) return null;
+  const ev = (await db.query(`SELECT * FROM parcel_events WHERE parcel_id = $1 AND applied AND kind IN ('import','status','assign','retry') ORDER BY id`, [p.id])).rows;
+  const timeline = [];
+  for (const e of ev) {
+    let label, extra = {};
+    if (e.kind === 'import') label = 'Manifest Imported'; else if (e.kind === 'assign') label = 'Assigned to Driver';
+    else if (e.kind === 'retry') label = `Re-delivery scheduled (attempt ${e.attempt})`; else label = LABEL[e.status];
+    if (e.kind === 'status' && e.status === 'failed') extra = { reason: e.reason, note: e.note }; if (e.kind === 'status' && e.status === 'delivered' && e.note) extra = { note: e.note };
+    if (timeline.length && timeline[timeline.length - 1].label === label && e.kind === 'assign') continue;
+    timeline.push({ status: e.kind === 'retry' ? 'assigned' : e.status || 'imported', label, at: ms(e.occurred_at), attempt: e.attempt, ...extra });
+  }
+  let ahead = null;
+  if (p.status === 'out_for_delivery' && p.driver_id) ahead = (await db.query(`SELECT count(*)::int AS n FROM parcels WHERE driver_id = $1 AND delivery_date = $2 AND id <> $3 AND status NOT IN ('delivered','failed') AND (COALESCE(due_time,'99:99'), id) < (COALESCE($4::text,'99:99'), $3)`, [p.driver_id, p.delivery_date, p.id, p.due_time])).rows[0].n;
+  const initials = p.recipient_name.split(/\s+/).map(x => x[0]).slice(0, 2).join('.').toUpperCase() + '.';
+  return { trackingNumber: p.tracking_number, shop: p.shop, description: p.description, status: p.status, statusLabel: LABEL[p.status], attempt: p.attempt, updatedAt: ms(p.status_at), deliveryDate: p.delivery_date, due: p.due_time,
+    estimate: isFinal(p.status) ? null : p.delivery_date + (p.due_time ? ' by ' + p.due_time : ''), delayed: isDelayed(p), recipient: initials, stopsAhead: ahead,
+    failure: p.status === 'failed' ? { reason: p.failure_reason, note: p.delivery_note } : null, deliveryNote: p.status === 'delivered' ? p.delivery_note : null, hasProof: p.has_proof && p.status === 'delivered', timeline };
+}
+async function lookup(tracking, last4) {
+  const t = clean(tracking, 60).toUpperCase().replace(/\s+/g, ''), d = String(last4 || '').replace(/\D/g, '');
+  if (!t || d.length !== 4) throw http(400, 'Enter your tracking number and the last 4 digits of your phone number');
+  const r = await db.query(`SELECT token FROM parcels WHERE tracking_number = $1 AND regexp_replace(COALESCE(recipient_phone,''), '\\D', '', 'g') LIKE '%' || $2`, [t, d]);
+  if (!r.rowCount) throw http(404, 'We could not find a parcel with those details. Please check the tracking number and phone digits');
+  return r.rows[0].token;
+}
+
+// ---------- drivers, driver app data, settings ----------
+async function driverParcels(driverId, date) {
+  date = date || dateStr();
+  const rows = (await db.query(`${PARCEL_SQL} WHERE p.driver_id = $1 AND (p.delivery_date = $2 OR (p.delivery_date < $2 AND p.status NOT IN ('delivered','failed'))) ORDER BY COALESCE(p.due_time,'99:99'), p.id`, [driverId, date])).rows;
+  await db.query('UPDATE drivers SET last_seen = now() WHERE id = $1', [driverId]);
+  const ev = rows.length ? (await db.query(`SELECT parcel_id, kind, status, occurred_at, note, reason FROM parcel_events WHERE parcel_id = ANY($1) AND applied ORDER BY id`, [rows.map(r => r.id)])).rows : [];
+  return rows.map(p => ({ ...view(p), history: ev.filter(e => e.parcel_id === p.id).map(e => ({ kind: e.kind, status: e.status, label: LABEL[e.status], at: ms(e.occurred_at), note: e.note, reason: e.reason })) }));
+}
+async function createDriver({ name, phone, pin }) {
+  name = clean(name, 60); if (name.length < 2) throw http(400, 'Driver name is required'); if (!/^\d{4,8}$/.test(String(pin || ''))) throw http(400, 'PIN must be 4 to 8 digits');
+  const r = await db.query('INSERT INTO drivers(name, phone, pin_hash) VALUES ($1,$2,$3) RETURNING id, name', [name, clean(phone, 30) || null, hashPin(pin)]);
+  changed('driver'); return r.rows[0];
+}
+const getSetting = async k => (await db.query('SELECT value FROM settings WHERE key = $1', [k])).rows[0]?.value;
+const setSetting = (k, v) => db.query('INSERT INTO settings(key, value) VALUES ($1,$2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value', [k, v]);
+
+module.exports = { bus, http, view, importManifest, assign, retry, bulkAssign, driverEvent, board, parcelDetail, notifications, report, reportCsv, publicTrack, lookup, driverParcels, createDriver, getSetting, setSetting, changed };

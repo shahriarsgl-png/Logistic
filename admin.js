@@ -1,0 +1,258 @@
+'use strict';
+const KEY = 'sr_admin_token';
+const S = { route: 'dashboard', data: null, scope: localStorage.getItem('sr_scope') || 'all', lastOk: 0, es: null, t: null, layer: null, layerId: null, sel: new Set(), f: { q: '', status: '', driver: '', delayed: false, all: false }, nf: { channel: '', status: '', q: '' }, report: null, photos: {} };
+const api = makeApi(KEY, () => showLogin());
+const isFinal = p => p.status === 'delivered' || p.status === 'failed';
+const ROUTES = [['dashboard', 'Dashboard', 'grid'], ['parcels', 'Parcels', 'package'], ['drivers', 'Drivers', 'users'], ['import', 'Manifest Import', 'upload'], ['notifications', 'Notifications', 'bell'], ['reports', 'Daily Reports', 'chart']];
+$('#refresh').append(icon('refresh')); $('#out').append(icon('logout')); $('#scope').value = S.scope;
+
+// ---------- auth ----------
+function showLogin() { localStorage.removeItem(KEY); $('#app').classList.add('hide'); $('#login').classList.remove('hide'); if (S.es) S.es.close(); }
+$('#lf').onsubmit = async e => {
+  e.preventDefault(); $('#lerr').textContent = ''; const b = $('#go'); b.disabled = true;
+  try { const r = await api('/api/auth/login', { method: 'POST', body: { role: 'admin', username: $('#un').value, password: $('#pw').value } }); localStorage.setItem(KEY, r.token); $('#pw').value = ''; start(); }
+  catch (x) { $('#lerr').textContent = x.offline ? 'No connection. Please try again.' : x.message; } finally { b.disabled = false; }
+};
+$('#out').onclick = showLogin; $('#refresh').onclick = () => load(true);
+$('#scope').onchange = e => { S.scope = e.target.value; localStorage.setItem('sr_scope', S.scope); load(); };
+$('#date').onchange = () => load();
+
+// ---------- data + live updates ----------
+async function load(manual) {
+  try {
+    const all = S.route === 'parcels' && S.f.all; S.data = await api(`/api/admin/board?date=${all ? 'all' : $('#date').value}&scope=${S.scope}`); S.lastOk = Date.now();
+    if (!$('#date').value) $('#date').value = S.data.date; tick();
+    // Only rebuild the screen when something visible changed, so a click is never lost to a needless re-render
+    const sig = JSON.stringify([S.data.parcels.map(p => [p.id, p.status, p.statusAt, p.driverId, p.delayed, p.attempt, p.hasProof]), S.data.drivers.map(d => [d.id, d.active, Math.floor((d.lastSeen || 0) / 60000)]), (S.data.activity[0] || {}).id, S.data.parcels.length]);
+    if (sig !== S.sig || manual) { S.sig = sig; drawNav(); VIEWS[S.route].update(); }
+    refreshDrawer(); if (manual) toast('Refreshed', 'ok', 1400);
+  } catch (e) { if (e.status !== 401) { tick(); if (manual) toast('Could not refresh: ' + e.message, 'err'); } }
+}
+function connect() { if (S.es) S.es.close(); S.es = new EventSource('/api/admin/stream?token=' + localStorage.getItem(KEY)); S.es.onmessage = () => { clearTimeout(S.t); S.t = setTimeout(load, 250); }; }
+function tick() { const c = $('#live'); if (!S.lastOk) return; const a = Math.round((Date.now() - S.lastOk) / 1000); c.textContent = (a > 30 ? 'Stale · ' : 'Live · ') + 'updated ' + a + 's ago'; c.className = 'chip ' + (a > 30 ? 'bad' : 'live'); }
+setInterval(tick, 1000); setInterval(() => { if (!$('#app').classList.contains('hide')) load(); }, 10000);
+
+// ---------- navigation ----------
+function drawNav() {
+  const late = S.data ? S.data.parcels.filter(p => p.delayed).length : 0;
+  fill($('#nav'), ROUTES.map(([k, l, i]) => h('button', { class: S.route === k ? 'on' : '', onclick: () => { location.hash = '#/' + k; } }, icon(i, 19), l, k === 'parcels' && late ? h('span', { class: 'cnt', title: 'Delayed parcels' }, late) : null)));
+}
+function route() {
+  const r = (location.hash.replace(/^#\//, '') || 'dashboard'); S.route = VIEWS[r] ? r : 'dashboard'; S.sig = null; drawNav(); VIEWS[S.route].mount(); if (S.data) VIEWS[S.route].update(); if (S.route === 'parcels' && S.f.all) load();
+}
+window.addEventListener('hashchange', route);
+const head = (title, sub, ...right) => h('div', { class: 'pagehead' }, h('div', {}, h('h2', {}, title), h('p', {}, sub)), h('span', { class: 'sp' }), right);
+const card = (title, ic, ...body) => h('div', { class: 'card' }, title ? h('h3', { class: 't' }, ic ? icon(ic, 18) : null, title) : null, body);
+const empty = (ic, t, s) => h('div', { class: 'empty' }, icon(ic, 34), h('b', {}, t), s || '');
+const goParcels = (status) => { S.f.status = status || ''; S.f.q = ''; S.f.driver = ''; S.f.delayed = false; location.hash = '#/parcels'; if (S.route === 'parcels') { VIEWS.parcels.mount(); VIEWS.parcels.update(); } };
+const sampleTag = p => (p.isSample ? h('span', { class: 'tag sample' }, 'SAMPLE') : null);
+function strip(list) { return h('div', { class: 'strip' }, list.length ? list.map(p => h('button', { class: `sd ${p.status}` + (isFinal(p) ? ' fill' : '') + (p.delayed ? ' late' : ''), title: `${p.trackingNumber} · ${p.recipient} · ${LABEL[p.status]}`, 'aria-label': p.trackingNumber + ' ' + LABEL[p.status], onclick: () => openParcel(p.id) })) : h('span', { class: 'muted small' }, 'No stops')); }
+
+// ---------- dashboard ----------
+const dash = {
+  mount() {
+    fill($('#main'), head('Dashboard', 'Live overview of deliveries for the selected date'), h('div', { class: 'kpis', id: 'kpis' }), h('div', { class: 'pipe', id: 'pipe' }),
+      h('div', { class: 'grid3' }, card('Driver routes and delivery stops', 'route', h('div', { class: 'lanes', id: 'lanes' })),
+        h('div', { class: 'lanes' }, card('Live activity', 'bell', h('div', { class: 'feed', id: 'feed' })), card('Deliveries by hour', 'chart', h('div', { id: 'hours' })))));
+  },
+  update() {
+    const P = S.data.parcels, n = s => P.filter(p => p.status === s).length;
+    const K = [['total', 'Total parcels', P.length, 'package', ''], ['imported', 'Pending (open)', P.filter(p => !isFinal(p)).length, 'clock', 'open'], ['assigned', 'Assigned', n('assigned') + n('picked_up'), 'user', 'assigned_all'], ['out_for_delivery', 'Out for delivery', n('out_for_delivery'), 'truck', 'out_for_delivery'],
+      ['delivered', 'Delivered', n('delivered'), 'check', 'delivered'], ['failed', 'Failed', n('failed'), 'alert', 'failed'], ['late', 'Delayed', P.filter(p => p.delayed).length, 'clock', 'delayed']];
+    const kp = $('#kpis'); if (kp.children.length !== K.length) fill(kp, K.map(([c, l, , i, f]) => h('button', { class: 'kpi ' + c, onclick: () => (f === 'delayed' ? (S.f.delayed = true, goParcels('')) : goParcels(f)) }, h('span', { class: 'ki' }, icon(i, 22)), h('span', {}, h('b', { 'data-v': 0 }, 0), h('span', { class: 'l' }, l)))));
+    $$('.kpi b', kp).forEach((b, i) => countUp(b, K[i][2]));
+    fill($('#pipe'), ORDER.concat('failed').map(s => h('button', { class: 'pstep ' + s, onclick: () => goParcels(s) }, h('b', {}, n(s)), h('span', {}, LABEL[s]))));
+    const lanes = [], act = S.data.drivers.filter(d => d.active);
+    for (const d of act) {
+      const mine = P.filter(p => p.driverId === d.id); const done = mine.filter(isFinal).length, next = mine.filter(p => !isFinal(p))[0], age = d.lastSeen ? Date.now() - d.lastSeen : null;
+      lanes.push(h('div', { class: 'lane' }, h('div', { class: 'lane-h' }, h('div', { class: 'avatar' }, initials(d.name)), h('div', { style: 'flex:1' }, h('b', {}, d.name), h('span', { class: 'seen' }, h('span', { class: 'dot ' + (age != null && age < 300000 ? 'on' : age != null && age < 1800000 ? 'mid' : '') }), d.lastSeen ? 'Seen ' + ago(d.lastSeen) : 'Not seen yet')), h('b', {}, `${done}/${mine.length}`)),
+        strip(mine), h('div', { class: 'progress' }, h('i', { style: `width:${mine.length ? done * 100 / mine.length : 0}%` })),
+        h('div', { class: 'nextline' }, next ? ['Next: ', h('b', {}, next.recipient), ` · ${next.trackingNumber}` + (next.due ? ' · due ' + next.due : '')] : mine.length ? 'All stops completed' : 'No parcels assigned')));
+    }
+    const un = P.filter(p => !p.driverId && !isFinal(p));
+    if (un.length) lanes.push(h('div', { class: 'lane' }, h('div', { class: 'lane-h' }, h('div', { class: 'avatar', style: 'background:var(--warn)' }, '?'), h('div', { style: 'flex:1' }, h('b', {}, 'Unassigned'), h('span', { class: 'seen' }, un.length + ' parcel(s) waiting for a driver')), h('button', { class: 'btn sm', onclick: () => goParcels('imported') }, 'Assign')), strip(un)));
+    fill($('#lanes'), lanes.length ? lanes : empty('package', 'No parcels for this date', 'Import a manifest to get started.'));
+    fill($('#feed'), S.data.activity.length ? S.data.activity.slice(0, 12).map(a => {
+      const label = a.kind === 'note' ? 'Driver note' : a.kind === 'import' ? 'Imported' : a.kind === 'assign' ? 'Assigned' : a.kind === 'retry' ? 'Retry scheduled' : LABEL[a.status] || a.kind, c = !a.applied ? 'warn' : a.status || 'imported';
+      return h('div', { class: 'fi', onclick: () => openParcel(a.parcelId), style: `--c:var(--${c === 'warn' ? 'warn' : c});--c-bg:var(--${c === 'warn' ? 'warn-bg' : c + '-bg'})` }, h('span', { class: 'fic' }, icon(a.kind === 'note' ? 'note' : SICON[a.status] || 'list', 16)),
+        h('div', { style: 'flex:1;min-width:0' }, h('b', {}, a.trackingNumber), ' ' + (a.applied ? label : 'Ignored late update'), h('small', {}, [ago(a.receivedAt), a.actor ? ' · ' + a.actor : '', a.note ? ' · ' + a.note : ''])));
+    }) : empty('bell', 'No activity yet'));
+    loadHours();
+  }
+};
+async function loadHours() {
+  try { const r = await api(`/api/admin/report?date=${$('#date').value}&scope=${S.scope}`); S.report = r; const hrs = Object.keys(r.byHour).sort(), mx = Math.max(1, ...hrs.map(k => r.byHour[k].delivered + r.byHour[k].failed)), box = $('#hours'); if (!box) return;
+    fill(box, hrs.length ? h('div', { class: 'hours' }, hrs.map(k => h('div', { title: `${k}:00 · ${r.byHour[k].delivered} delivered, ${r.byHour[k].failed} failed` }, h('i', { class: r.byHour[k].failed && !r.byHour[k].delivered ? 'f' : '', style: `height:${(r.byHour[k].delivered + r.byHour[k].failed) * 100 / mx}%` }), k + 'h'))) : empty('chart', 'No completed deliveries yet')); } catch { /* chart is optional */ }
+}
+
+// ---------- parcels ----------
+let pv = {};
+const parcelsView = {
+  mount() {
+    const f = S.f; pv = {};
+    pv.q = h('input', { type: 'search', placeholder: 'Search tracking number, recipient, shop, address…', value: f.q, oninput: e => { f.q = e.target.value; parcelsView.update(); } });
+    pv.status = h('select', { 'aria-label': 'Status', onchange: e => { f.status = e.target.value; parcelsView.update(); } }, [['', 'All statuses'], ['open', 'Pending (open)'], ['imported', LABEL.imported], ['assigned', LABEL.assigned], ['assigned_all', 'Assigned incl. picked up'], ['picked_up', LABEL.picked_up], ['out_for_delivery', LABEL.out_for_delivery], ['delivered', LABEL.delivered], ['failed', LABEL.failed]].map(([v, l]) => h('option', { value: v }, l)));
+    pv.driver = h('select', { 'aria-label': 'Driver', onchange: e => { f.driver = e.target.value; parcelsView.update(); } });
+    pv.delayed = h('input', { type: 'checkbox', onchange: e => { f.delayed = e.target.checked; parcelsView.update(); } });
+    pv.all = h('input', { type: 'checkbox', onchange: e => { f.all = e.target.checked; load(); } });
+    pv.status.value = f.status; pv.delayed.checked = f.delayed; pv.all.checked = f.all;
+    pv.bulk = h('div', { class: 'hide' }); pv.table = h('div', { class: 'tablewrap' });
+    fill($('#main'), head('Parcel management', 'Search, filter, assign drivers and open any parcel for full details'), h('div', { class: 'toolbar' }, h('div', { class: 'searchbox' }, icon('search', 17), pv.q), pv.status, pv.driver, h('label', { class: 'chk' }, pv.delayed, 'Delayed only'), h('label', { class: 'chk' }, pv.all, 'All dates')), pv.bulk, pv.table);
+  },
+  update() {
+    const f = S.f, P = S.data.parcels, D = S.data.drivers.filter(d => d.active);
+    const cur = pv.driver.value || f.driver; fill(pv.driver, h('option', { value: '' }, 'All drivers'), h('option', { value: 'none' }, 'Unassigned'), D.map(d => h('option', { value: d.id }, d.name))); pv.driver.value = cur;
+    const q = f.q.trim().toLowerCase();
+    const vis = P.filter(p => {
+      if (f.status === 'open' ? isFinal(p) : f.status === 'assigned_all' ? !['assigned', 'picked_up'].includes(p.status) : f.status && p.status !== f.status) return false;
+      if (f.driver === 'none' ? p.driverId : f.driver && String(p.driverId) !== f.driver) return false; if (f.delayed && !p.delayed) return false;
+      return !q || [p.trackingNumber, p.recipient, p.shop, p.address, p.phone, p.driverName, p.orderRef].some(v => (v || '').toLowerCase().includes(q));
+    });
+    for (const id of [...S.sel]) if (!P.some(p => p.id === id && !(p.status === 'delivered'))) S.sel.delete(id);
+    const all = vis.length && vis.every(p => S.sel.has(p.id));
+    fill(pv.table, vis.length ? h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, h('input', { type: 'checkbox', checked: all, 'aria-label': 'Select all', onchange: e => { vis.forEach(p => e.target.checked ? S.sel.add(p.id) : S.sel.delete(p.id)); parcelsView.update(); } })), ['Tracking number', 'Recipient', 'Shop', 'Driver', 'Status', 'Due', 'Updated'].map(x => h('th', {}, x)))),
+      h('tbody', {}, vis.map(p => h('tr', { class: 'click', onclick: () => openParcel(p.id) },
+        h('td', { onclick: e => e.stopPropagation() }, h('input', { type: 'checkbox', checked: S.sel.has(p.id), disabled: p.status === 'delivered', 'aria-label': 'Select ' + p.trackingNumber, onchange: e => { e.target.checked ? S.sel.add(p.id) : S.sel.delete(p.id); drawBulk(); } })),
+        h('td', {}, h('b', { class: 'mono' }, p.trackingNumber), sampleTag(p), h('span', { class: 'meta' }, p.orderRef || '')), h('td', {}, p.recipient, h('span', { class: 'meta' }, p.address)), h('td', {}, p.shop),
+        h('td', {}, p.driverName || h('span', { class: 'muted' }, 'Unassigned')), h('td', {}, badge(p.status), p.attempt > 1 ? h('span', { class: 'tag', style: 'background:var(--warn-bg);color:var(--warn)' }, 'ATTEMPT ' + p.attempt) : null, p.delayed ? h('span', { class: 'badge delay', style: 'margin-left:6px' }, 'Delayed') : null),
+        h('td', {}, p.due || '-'), h('td', {}, p.statusAt ? dt(p.statusAt) : '-'))))) : empty('search', P.length ? 'No parcels match these filters' : 'No parcels for this date', P.length ? 'Try clearing the search or filters.' : 'Import a manifest to create parcels.'));
+    drawBulk();
+  }
+};
+function drawBulk() {
+  const n = S.sel.size, D = S.data.drivers.filter(d => d.active); pv.bulk.classList.toggle('hide', !n); if (!n) return;
+  const sel = h('select', { 'aria-label': 'Driver for selected parcels' }, D.map(d => h('option', { value: d.id }, d.name)));
+  const run = async body => { try { const r = await api('/api/admin/bulk-assign', { method: 'POST', body: { ids: [...S.sel], ...body } }); const ok = r.results.filter(x => x.ok).length, bad = r.results.filter(x => !x.ok); toast(`${ok} parcel(s) assigned` + (bad.length ? `, ${bad.length} skipped: ${bad[0].error}` : ''), bad.length ? '' : 'ok'); S.sel.clear(); load(); } catch (e) { toast(e.message, 'err'); } };
+  fill(pv.bulk, h('b', {}, n + ' selected'), h('span', { class: 'sp' }), sel, h('button', { class: 'btn teal sm', onclick: () => run({ driverId: sel.value }) }, 'Assign to driver'), h('button', { class: 'btn teal sm', onclick: () => run({ auto: true }) }, 'Auto-balance'), h('button', { class: 'btn ghost sm', style: 'color:#fff;border-color:rgba(255,255,255,.4)', onclick: () => { S.sel.clear(); parcelsView.update(); } }, 'Clear'));
+  pv.bulk.className = 'bulkbar';
+}
+
+// ---------- parcel drawer ----------
+function openParcel(id) { S.layerId = id; renderDrawer(true); }
+async function refreshDrawer() { if (S.layerId && S.layer && S.layer.isConnected && !(document.activeElement && S.layer.contains(document.activeElement) && /SELECT|INPUT/.test(document.activeElement.tagName))) renderDrawer(false); }
+async function renderDrawer(first) {
+  let d; try { d = await api('/api/admin/parcels/' + S.layerId); } catch (e) { if (first) toast(e.message, 'err'); return; }
+  if (!S.layer || !S.layer.isConnected) { S.layer = openLayer('right', [], () => { S.layerId = null; S.layer = null; }); } const panel = S.layer.firstChild, top = panel.scrollTop;
+  const p = d.parcel, link = location.origin + '/t/' + p.token, drivers = S.data.drivers.filter(x => x.active);
+  const sel = h('select', { 'aria-label': 'Driver' }, drivers.map(x => h('option', { value: x.id, selected: x.id === p.driverId }, x.name)));
+  const act = async (path, label) => { try { await api(`/api/admin/parcels/${p.id}/${path}`, { method: 'POST', body: { driverId: sel.value } }); toast(label, 'ok'); load(); renderDrawer(false); } catch (e) { toast(e.message, 'err'); } };
+  const evLabel = e => (!e.applied ? 'Ignored: ' + (LABEL[e.status] || e.kind) : e.kind === 'note' ? 'Driver note' : e.kind === 'import' ? 'Manifest Imported' : e.kind === 'assign' ? 'Assigned to Driver' : e.kind === 'retry' ? `Retry scheduled (attempt ${e.attempt})` : LABEL[e.status]);
+  const imgs = d.proofs.map(pr => { const im = h('img', { class: 'proof', alt: 'Proof of delivery photo' }), k = pr.id; (S.photos[k] ? Promise.resolve(S.photos[k]) : fetch('/api/admin/proofs/' + k, { headers: { Authorization: 'Bearer ' + localStorage.getItem(KEY) } }).then(r => r.blob()).then(b => (S.photos[k] = URL.createObjectURL(b)))).then(u => { im.src = u; im.onclick = () => window.open(u, '_blank'); }).catch(() => im.remove()); return im; });
+  fill(panel, h('div', { class: 'panel-h' }, h('div', { style: 'flex:1;min-width:0' }, h('h2', { class: 'mono' }, p.trackingNumber, sampleTag(p)), h('div', { class: 'muted' }, p.recipient + ' · ' + p.shop)), h('button', { class: 'iconbtn dark', 'aria-label': 'Close', onclick: () => S.layer.close() }, icon('x'))),
+    h('div', { class: 'row' }, badge(p.status), p.attempt > 1 ? h('span', { class: 'badge delay' }, 'Attempt ' + p.attempt) : null, p.delayed ? h('span', { class: 'badge delay' }, 'Delayed') : null, h('span', { class: 'muted small' }, 'since ' + dt(p.statusAt))),
+    h('div', { class: 'row mt' }, h('button', { class: 'btn ghost sm', onclick: () => copyText(link) }, icon('copy', 15), 'Copy tracking link'), h('a', { class: 'btn ghost sm', href: link, target: '_blank', rel: 'noopener' }, icon('ext', 15), 'Open customer page'), h('button', { class: 'btn ghost sm', onclick: () => copyText(p.trackingNumber) }, 'Copy number')),
+    p.status === 'delivered' ? null : [h('h4', {}, p.status === 'imported' ? 'Assign to a driver' : p.status === 'failed' ? 'Retry or reassign' : 'Reassign driver'), h('div', { class: 'linkrow' }, sel,
+      p.status === 'failed' ? h('button', { class: 'btn', onclick: () => act('retry', 'Retry scheduled') }, icon('rot', 16), 'Retry delivery') : h('button', { class: 'btn', onclick: () => act('assign', 'Driver assigned') }, p.status === 'imported' ? 'Assign' : 'Reassign'))],
+    (p.status === 'failed' || p.status === 'delivered') ? [h('h4', {}, p.status === 'failed' ? 'Failure details' : 'Delivery details'), h('dl', { class: 'info' }, p.status === 'failed' ? [h('dt', {}, 'Reason'), h('dd', {}, p.failureReason || '-')] : null, h('dt', {}, 'Driver note'), h('dd', {}, p.note || '-'), h('dt', {}, 'Time'), h('dd', {}, dt(p.statusAt))), imgs.length ? h('div', {}, imgs) : h('p', { class: 'muted small mt' }, 'No proof photo attached')] : null,
+    h('h4', {}, 'Parcel'), h('dl', { class: 'info' }, [['Order ref', p.orderRef || '-'], ['Description', p.description || '-'], ['Weight', p.weightKg ? p.weightKg + ' kg' : '-'], ['Address', p.address], ['Phone', p.phone ? h('a', { href: 'tel:' + p.phone }, p.phone) : '-'], ['Email', p.email || '-'], ['Delivery date', p.date], ['Time window', p.due || 'Any time'], ['Driver', p.driverName || 'Unassigned']].map(r => [h('dt', {}, r[0]), h('dd', {}, r[1])])),
+    h('h4', {}, 'Status history (' + d.events.length + ')'), h('ul', { class: 'tl' }, d.events.map((e, i) => h('li', { class: (!e.applied ? 'warn ignored' : e.kind === 'note' ? 'warn' : e.status || 'imported') + (i === d.events.length - 1 ? ' now' : '') }, evLabel(e), h('small', {}, [dt(e.at), e.actor ? ' · ' + e.actor : '', e.reason ? ' · ' + e.reason : '', e.note ? ' · ' + e.note : '', e.detail ? ' · ' + e.detail : ''])))),
+    h('h4', {}, 'Customer notifications (' + d.notifications.length + ')'), d.notifications.length ? h('div', {}, d.notifications.map(n => h('div', { class: 'row small', style: 'padding:6px 0;border-bottom:1px solid var(--line)' }, icon(n.channel === 'sms' ? 'msg' : 'mail', 15), h('span', { style: 'flex:1;min-width:120px' }, n.recipient), badge(n.trigger), h('span', { class: 'badge ' + (n.status === 'sent' ? 'sent' : n.status === 'failed' ? 'failed' : 'queued') }, n.status), h('span', { class: 'muted' }, hm(n.createdAt))))) : h('p', { class: 'muted small' }, 'None yet'));
+  panel.scrollTop = top;
+}
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && S.layer) S.layer.close(); });
+
+// ---------- drivers ----------
+const driversView = {
+  mount() {
+    const name = h('input', { placeholder: 'Full name', required: true, maxlength: 60 }), phone = h('input', { placeholder: 'Phone (optional)', inputmode: 'tel' }), pin = h('input', { placeholder: 'PIN, 4 to 8 digits', inputmode: 'numeric', type: 'password', required: true });
+    const form = h('form', { onsubmit: async e => { e.preventDefault(); try { await api('/api/admin/drivers', { method: 'POST', body: { name: name.value, phone: phone.value, pin: pin.value } }); name.value = phone.value = pin.value = ''; toast('Driver added', 'ok'); load(); } catch (x) { toast(x.message, 'err'); } } }, name, h('div', { style: 'height:8px' }), phone, h('div', { style: 'height:8px' }), pin, h('button', { class: 'btn block mt' }, icon('plus', 16), 'Add driver'));
+    fill($('#main'), head('Drivers', 'Who is on the road, how far along they are, and when they were last online'), h('div', { class: 'grid3' }, h('div', { id: 'dcards', class: 'lanes' }), card('Add a driver', 'user', form, h('p', { class: 'small muted mt' }, 'Drivers sign in on the Driver page with their name and PIN.'))));
+  },
+  update() {
+    const P = S.data.parcels;
+    fill($('#dcards'), S.data.drivers.map(d => { const m = P.filter(p => p.driverId === d.id), c = s => m.filter(p => p.status === s).length, age = d.lastSeen ? Date.now() - d.lastSeen : null;
+      return h('div', { class: 'card' }, h('div', { class: 'lane-h' }, h('div', { class: 'avatar' }, initials(d.name)), h('div', { style: 'flex:1' }, h('b', {}, d.name), h('span', { class: 'seen' }, h('span', { class: 'dot ' + (age != null && age < 300000 ? 'on' : age != null && age < 1800000 ? 'mid' : '') }), d.lastSeen ? 'Seen ' + ago(d.lastSeen) : 'Not seen yet', d.phone ? ' · ' + d.phone : '')), h('b', {}, m.length + ' stops')),
+        strip(m), h('div', { class: 'row small muted' }, h('span', {}, c('assigned') + ' assigned'), h('span', {}, c('picked_up') + ' picked up'), h('span', {}, c('out_for_delivery') + ' out'), h('span', { style: 'color:var(--delivered)' }, c('delivered') + ' delivered'), h('span', { style: 'color:var(--failed)' }, c('failed') + ' failed')));
+    }));
+  }
+};
+
+// ---------- manifest import ----------
+async function fileToB64(file) { const b = new Uint8Array(await file.arrayBuffer()); let s = ''; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000)); return btoa(s); }
+function showImportResult(box, r) {
+  const issues = [...r.errors, ...r.duplicates].sort((a, b) => a.row - b.row), tone = r.imported === 0 && issues.length ? 'err' : issues.length ? 'warn' : '';
+  fill(box, h('div', { class: 'result ' + tone }, `${r.imported} of ${r.totalRows} row(s) imported` + (r.duplicates.length ? ` · ${r.duplicates.length} duplicate(s) skipped` : '') + (r.errors.length ? ` · ${r.errors.length} row(s) rejected` : ''),
+    r.trackingNumbers.length ? h('div', { class: 'small', style: 'font-weight:400;margin-top:4px' }, 'New: ' + r.trackingNumbers.slice(0, 8).join(', ') + (r.trackingNumbers.length > 8 ? ` and ${r.trackingNumbers.length - 8} more` : '')) : null),
+    issues.length ? h('div', { class: 'tablewrap mt' }, h('table', { class: 'issues' }, h('thead', {}, h('tr', {}, ['Row', 'Tracking', 'Problem'].map(x => h('th', {}, x)))), h('tbody', {}, issues.map(i => h('tr', { class: i.type }, h('td', {}, 'Row ' + i.row), h('td', { class: 'mono' }, i.tracking || '-'), h('td', {}, i.message)))))) : null);
+}
+let iv = {};
+const importView = {
+  mount() {
+    iv = { file: null };
+    const shop = h('input', { placeholder: 'e.g. Mugunghwa Mart (used when the file has no shop column)', maxlength: 80 }), fi = h('input', { type: 'file', accept: '.csv,.xlsx', class: 'hide' }), fname = h('div', { class: 'muted small mt' }, 'No file chosen'), res = h('div', {});
+    const csv = h('textarea', { rows: 5, class: 'mono small', placeholder: 'tracking_number,shop,recipient,phone,email,address,description,driver,due,date' });
+    const setFile = f => { if (!f) return; iv.file = f; fname.textContent = `${f.name} (${(f.size / 1024).toFixed(1)} KB)`; };
+    const drop = h('div', { class: 'drop', tabindex: 0, role: 'button', onclick: () => fi.click(), onkeydown: e => { if (e.key === 'Enter') fi.click(); } }, icon('upload', 30), h('b', {}, 'Drop a CSV or Excel file here'), 'or click to choose a file (max 2 MB)');
+    fi.onchange = () => setFile(fi.files[0]); ['dragover', 'dragenter'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add('over'); })); ['dragleave', 'drop'].forEach(ev => drop.addEventListener(ev, () => drop.classList.remove('over'))); drop.addEventListener('drop', e => { e.preventDefault(); setFile(e.dataTransfer.files[0]); });
+    const go = h('button', { class: 'btn', onclick: async () => {
+      if (!iv.file && !csv.value.trim()) return toast('Choose a file or paste CSV text first', 'err'); go.disabled = true; go.textContent = 'Importing…';
+      try { const body = iv.file ? { filename: iv.file.name, shop: shop.value, data: await fileToB64(iv.file) } : { filename: 'pasted.csv', shop: shop.value, csv: csv.value }; const r = await api('/api/admin/manifest', { method: 'POST', body }); showImportResult(res, r); toast(`${r.imported} parcel(s) imported`, r.imported ? 'ok' : 'err'); load(); loadManifests(); }
+      catch (e) { fill(res, h('div', { class: 'result err' }, e.offline ? 'No connection. Please try again.' : e.message)); } finally { go.disabled = false; go.replaceChildren(icon('check', 16), 'Validate and import'); } } }, icon('check', 16), 'Validate and import');
+    // single parcel form
+    const F = {}; const fld = (k, ph, o = {}) => (F[k] = h('input', { placeholder: ph, ...o })); const dsel = (F.driver = h('select', {}));
+    const sres = h('div', {});
+    const single = h('form', { onsubmit: async e => { e.preventDefault(); try { const r = await api('/api/admin/manifest', { method: 'POST', body: { shop: F.shop.value, rows: [{ tracking_number: F.tracking.value, recipient: F.recipient.value, phone: F.phone.value, email: F.email.value, address: F.address.value, description: F.description.value, due: F.due.value, driver: F.driver.value }] } }); showImportResult(sres, r); if (r.imported) { single.reset(); toast('Parcel created', 'ok'); load(); loadManifests(); } } catch (x) { toast(x.message, 'err'); } } },
+      h('div', { class: 'field-row' }, fld('tracking', 'Tracking number *', { required: true }), fld('shop', 'Shop *', { required: true })), h('div', { style: 'height:8px' }), h('div', { class: 'field-row' }, fld('recipient', 'Recipient name *', { required: true }), fld('phone', 'Phone', { inputmode: 'tel' }), fld('email', 'Email', { type: 'email' })), h('div', { style: 'height:8px' }),
+      fld('address', 'Delivery address *', { required: true }), h('div', { style: 'height:8px' }), h('div', { class: 'field-row' }, fld('description', 'Parcel description'), fld('due', 'Deliver by (HH:MM)'), dsel), h('button', { class: 'btn mt' }, icon('plus', 16), 'Create parcel'), sres);
+    iv.dsel = dsel; iv.single = single;
+    iv.recent = h('div', { class: 'tablewrap' });
+    fill($('#main'), head('Manifest import', 'Upload the daily manifest from a partner shop. Every row is checked before anything is saved.'),
+      h('div', { class: 'grid2' }, card('Upload manifest', 'upload', h('label', { class: 'lbl' }, 'Partner shop'), shop, h('div', { style: 'height:12px' }), drop, fi, fname, h('details', { class: 'mt' }, h('summary', { class: 'small muted', style: 'cursor:pointer' }, 'Or paste CSV text'), csv), h('div', { class: 'mt' }, go), res),
+        card('File format', 'list', h('p', { class: 'small muted' }, 'First row = column names. Required columns: ', h('code', { class: 'k' }, 'tracking_number'), ' ', h('code', { class: 'k' }, 'recipient'), ' ', h('code', { class: 'k' }, 'address'), ' plus a phone or email, and a shop (column or the field on the left).'),
+          h('p', { class: 'small muted mt' }, 'Optional: ', ...['shop', 'order_ref', 'phone', 'email', 'description', 'weight', 'driver', 'due', 'date'].flatMap(c => [h('code', { class: 'k' }, c), ' '])), h('ul', { class: 'small muted' }, h('li', {}, 'Duplicate tracking numbers are rejected, in the file and against parcels already imported.'), h('li', {}, 'If a driver is named, the parcel is assigned straight away; otherwise it waits as "Manifest Imported".'), h('li', {}, 'Delivery time can be 14:00 or a window such as 12:00-15:00.')),
+          h('div', { class: 'row mt' }, h('a', { class: 'btn ghost sm', href: '/sample/manifest.csv', download: true }, icon('download', 15), 'CSV template'), h('a', { class: 'btn ghost sm', href: '/sample/manifest.xlsx', download: true }, icon('download', 15), 'Excel template')))),
+      h('div', { class: 'mt2' }, card('Add a single parcel', 'plus', single)), h('div', { class: 'mt2' }, card('Recent imports', 'list', iv.recent)),
+      h('div', { class: 'mt2' }, card('Sample data', 'shield', h('p', { class: 'muted small' }, 'Demo parcels are always labelled SAMPLE so they are never confused with real operational records. You can hide them with the data filter at the top, or remove them completely.'),
+        h('div', { class: 'row mt' }, h('button', { class: 'btn ghost', onclick: async () => { try { const r = await api('/api/admin/sample', { method: 'POST', body: { action: 'load' } }); toast(`${r.imported} sample parcels loaded`, 'ok'); load(); loadManifests(); } catch (e) { toast(e.message, 'err'); } } }, 'Load sample data'),
+          h('button', { class: 'btn ghost', onclick: async () => { if (!confirm('Remove ALL sample parcels and their history? Real data is not touched.')) return; try { const r = await api('/api/admin/sample', { method: 'POST', body: { action: 'clear' } }); toast(`${r.removed} sample parcels removed`, 'ok'); load(); loadManifests(); } catch (e) { toast(e.message, 'err'); } } }, 'Remove sample data')))));
+    loadManifests();
+  },
+  update() { const cur = iv.dsel.value; fill(iv.dsel, h('option', { value: '' }, 'Assign driver later'), S.data.drivers.filter(d => d.active).map(d => h('option', { value: d.name }, d.name))); iv.dsel.value = cur; }
+};
+async function loadManifests() {
+  try { const m = await api('/api/admin/manifests'); fill(iv.recent, m.length ? h('table', {}, h('thead', {}, h('tr', {}, ['When', 'File', 'Shop', 'Rows', 'Imported', 'Duplicates', 'Rejected', 'By'].map(x => h('th', {}, x)))), h('tbody', {}, m.map(x => h('tr', {}, h('td', {}, dt(x.at)), h('td', {}, x.filename, x.isSample ? h('span', { class: 'tag sample' }, 'SAMPLE') : null), h('td', {}, x.shop), h('td', {}, x.total), h('td', {}, x.imported), h('td', {}, x.duplicates), h('td', {}, x.errors), h('td', {}, x.by || '-'))))) : empty('upload', 'No manifests imported yet')); } catch { /* optional */ }
+}
+
+// ---------- notifications ----------
+let nv = {};
+const notifView = {
+  mount() {
+    const f = S.nf; nv = {}; nv.q = h('input', { type: 'search', placeholder: 'Search tracking number or recipient…', value: f.q, oninput: e => { f.q = e.target.value; clearTimeout(nv.t); nv.t = setTimeout(notifView.update, 250); } });
+    nv.ch = h('select', { onchange: e => { f.channel = e.target.value; notifView.update(); } }, [['', 'SMS and email'], ['sms', 'SMS only'], ['email', 'Email only']].map(([v, l]) => h('option', { value: v }, l))); nv.st = h('select', { onchange: e => { f.status = e.target.value; notifView.update(); } }, [['', 'Any delivery status'], ['sent', 'Sent'], ['failed', 'Failed'], ['queued', 'Queued']].map(([v, l]) => h('option', { value: v }, l)));
+    nv.ch.value = f.channel; nv.st.value = f.status; nv.sum = h('div', { class: 'kpis' }); nv.list = h('div', { class: 'tablewrap' });
+    fill($('#main'), head('Notification history', 'Simulated SMS and email sent to customers. Each event notifies each recipient exactly once.'), nv.sum, h('div', { class: 'toolbar' }, h('div', { class: 'searchbox' }, icon('search', 17), nv.q), nv.ch, nv.st), nv.list);
+  },
+  async update() {
+    const f = S.nf; let rows; try { rows = await api(`/api/admin/notifications?date=${S.f.all ? 'all' : $('#date').value}&scope=${S.scope}&channel=${f.channel}&status=${f.status}&q=${encodeURIComponent(f.q)}`); } catch { return; }
+    const c = s => rows.filter(n => n.status === s).length;
+    fill(nv.sum, [['total', 'Messages', rows.length, 'msg'], ['delivered', 'Sent', c('sent'), 'check'], ['failed', 'Failed', c('failed'), 'alert'], ['assigned', 'SMS', rows.filter(n => n.channel === 'sms').length, 'phone'], ['picked_up', 'Email', rows.filter(n => n.channel === 'email').length, 'mail']].map(([cl, l, v, i]) => h('div', { class: 'kpi ' + cl }, h('span', { class: 'ki' }, icon(i, 22)), h('span', {}, h('b', {}, v), h('span', { class: 'l' }, l)))));
+    fill(nv.list, rows.length ? h('table', {}, h('thead', {}, h('tr', {}, ['Time', 'Channel', 'Recipient', 'Parcel', 'Event', 'Message', 'Delivery'].map(x => h('th', {}, x)))), h('tbody', {}, rows.map(n => h('tr', { class: 'click', onclick: () => openParcel(n.parcelId) },
+      h('td', {}, dt(n.createdAt)), h('td', {}, h('span', { class: 'row', style: 'gap:6px;flex-wrap:nowrap' }, icon(n.channel === 'sms' ? 'msg' : 'mail', 16), n.channel.toUpperCase())), h('td', {}, n.recipient), h('td', {}, h('b', { class: 'mono' }, n.trackingNumber), h('span', { class: 'meta' }, n.recipientName)),
+      h('td', {}, badge(n.trigger)), h('td', { style: 'max-width:340px' }, n.subject ? h('b', {}, n.subject) : null, h('span', { class: 'meta', style: 'white-space:normal' }, linkify(n.body))), h('td', {}, h('span', { class: 'badge ' + n.status }, n.status === 'sent' ? 'Sent ' + hm(n.sentAt) : n.status), n.failure ? h('span', { class: 'meta', style: 'color:var(--failed)' }, n.failure) : null))))) : empty('bell', 'No notifications match', 'Messages appear here when parcels are imported or change status.'));
+  }
+};
+
+// ---------- reports ----------
+let rv = {};
+const reportsView = {
+  mount() {
+    rv = { box: h('div', {}) };
+    fill($('#main'), head('Daily performance report', 'Change the date at the top of the page to view another day', h('button', { class: 'btn ghost', onclick: async () => { try { const r = await fetch(`/api/admin/report.csv?date=${$('#date').value}&scope=${S.scope}`, { headers: { Authorization: 'Bearer ' + localStorage.getItem(KEY) } }); downloadBlob(await r.blob(), `swiftroute-report-${$('#date').value}.csv`); } catch { toast('Download failed', 'err'); } } }, icon('download', 16), 'Download CSV'), h('button', { class: 'btn ghost', onclick: () => window.print() }, 'Print')), rv.box);
+  },
+  async update() {
+    let r; try { r = await api(`/api/admin/report?date=${$('#date').value}&scope=${S.scope}`); } catch { return; }
+    const p = v => (v == null ? '-' : v + '%'), seg = [['Delivered', r.delivered, 'var(--delivered)'], ['Failed', r.failed, 'var(--failed)'], ['Out for delivery', r.outForDelivery, 'var(--out_for_delivery)'], ['Other open', r.pending - r.outForDelivery, 'var(--imported)']];
+    const K = [['Parcels imported', r.totalImported, 'package', 'total'], ['Assigned to drivers', r.assigned, 'user', 'assigned'], ['Delivered', r.delivered, 'check', 'delivered'], ['Failed deliveries', r.failed, 'alert', 'failed'], ['Pending', r.pending, 'clock', 'imported'], ['Success rate', p(r.successRate), 'chart', 'delivered'], ['On-time rate', p(r.onTimeRate), 'clock', 'out_for_delivery'], ['Failed attempts', r.failedAttempts, 'rot', 'late']];
+    const hrs = Object.keys(r.byHour).sort(), mx = Math.max(1, ...hrs.map(k => r.byHour[k].delivered + r.byHour[k].failed)), reasons = Object.entries(r.failReasons), rmax = Math.max(1, ...reasons.map(x => x[1]));
+    fill(rv.box, h('p', { class: 'muted small', style: 'margin-bottom:12px' }, `Report for ${r.date}. Success rate = delivered ÷ (delivered + failed). ${r.manifests.uploads} manifest upload(s) on this date.`),
+      h('div', { class: 'kpis' }, K.map(([l, v, i, c]) => h('div', { class: 'kpi ' + c }, h('span', { class: 'ki' }, icon(i, 22)), h('span', {}, h('b', {}, v), h('span', { class: 'l' }, l))))),
+      h('div', { class: 'grid2' }, card('Status breakdown', 'chart', h('div', { class: 'stack' }, seg.map(([l, v, c]) => h('i', { title: l, style: `width:${r.totalImported ? v * 100 / r.totalImported : 0}%;background:${c}` }))), h('div', { class: 'legend' }, seg.map(([l, v, c]) => h('span', { style: '--c:' + c }, `${l} ${v}`))),
+        h('h3', { class: 't mt2' }, icon('clock', 18), 'Deliveries by hour'), hrs.length ? h('div', { class: 'hours' }, hrs.map(k => h('div', { title: `${r.byHour[k].delivered} delivered, ${r.byHour[k].failed} failed` }, h('i', { style: `height:${(r.byHour[k].delivered + r.byHour[k].failed) * 100 / mx}%` }), k + 'h'))) : h('p', { class: 'muted small' }, 'No completed deliveries yet')),
+        card('Failed delivery reasons', 'alert', reasons.length ? reasons.map(([k, v]) => h('div', { class: 'brow' }, h('span', { class: 'bl' }, k), h('div', { class: 'bt' }, h('i', { style: `width:${v * 100 / rmax}%` })), h('b', {}, v))) : h('p', { class: 'muted small' }, 'No failed deliveries on this date'))),
+      h('div', { class: 'mt2' }, card('Driver performance', 'users', r.drivers.length ? h('div', { class: 'tablewrap' }, h('table', {}, h('thead', {}, h('tr', {}, ['Driver', 'Assigned', 'Delivered', 'Failed', 'Open', 'On time', 'Success'].map(x => h('th', {}, x)))), h('tbody', {}, r.drivers.map(d => h('tr', {}, h('td', {}, h('b', {}, d.name)), [d.assigned, d.delivered, d.failed, d.open, d.onTime, p(d.successRate)].map(v => h('td', {}, v))))))) : empty('users', 'No driver activity on this date'))));
+  }
+};
+
+const VIEWS = { dashboard: dash, parcels: parcelsView, drivers: driversView, import: importView, notifications: notifView, reports: reportsView };
+function start() { $('#login').classList.add('hide'); $('#app').classList.remove('hide'); route(); load(); connect(); }
+localStorage.getItem(KEY) ? start() : showLogin();

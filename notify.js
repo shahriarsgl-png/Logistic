@@ -1,0 +1,34 @@
+'use strict';
+const LINK = (base, p) => `${base}/t/${p.token}`;
+const when = p => `${p.delivery_date}${p.due_time ? ' by ' + p.due_time : ''}`;
+const TEMPLATES = {
+  imported: p => ({ subject: `Your parcel ${p.tracking_number} is registered`, body: `Hi ${p.recipient_name.split(' ')[0]}, ${p.shop} has handed parcel ${p.tracking_number} to SwiftRoute. Expected ${when(p)}.` }),
+  out_for_delivery: p => ({ subject: `Parcel ${p.tracking_number} is out for delivery`, body: `Good news ${p.recipient_name.split(' ')[0]}! Parcel ${p.tracking_number} is out for delivery${p.due_time ? ' and expected by ' + p.due_time : ''}.` }),
+  delivered: p => ({ subject: `Parcel ${p.tracking_number} was delivered`, body: `Parcel ${p.tracking_number} from ${p.shop} was delivered. Thank you for choosing SwiftRoute!` }),
+  failed: (p, x) => ({ subject: `We could not deliver parcel ${p.tracking_number}`, body: `We could not deliver parcel ${p.tracking_number} (${x.reason || 'delivery problem'}). We will contact you to arrange another attempt.` }),
+  retry: p => ({ subject: `New delivery attempt for parcel ${p.tracking_number}`, body: `A new delivery attempt (attempt ${p.attempt}) is scheduled for parcel ${p.tracking_number}. Expected ${when(p)}.` })
+};
+const NOTIFY_ON = Object.keys(TEMPLATES);
+const validPhone = s => String(s || '').replace(/\D/g, '').length >= 7;
+const validEmail = s => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(s || ''));
+
+// Insert one SMS and/or email row per recipient. UNIQUE(event_id, recipient, channel) makes this idempotent:
+// replaying the same event can never create a second message. Delivery is simulated.
+async function queue(c, parcel, eventId, trigger, base, extra = {}) {
+  if (!TEMPLATES[trigger]) return 0;
+  const { subject, body } = TEMPLATES[trigger](parcel, extra), text = `${body} Track it: ${LINK(base, parcel)}`;
+  const targets = [];
+  if (parcel.recipient_phone) targets.push(['sms', parcel.recipient_phone, validPhone(parcel.recipient_phone)]);
+  if (parcel.recipient_email) targets.push(['email', parcel.recipient_email, validEmail(parcel.recipient_email)]);
+  let n = 0;
+  for (const [channel, to, ok] of targets) {
+    const r = await c.query(
+      `INSERT INTO notifications(event_id, parcel_id, channel, recipient, trigger_status, subject, body, delivery_status, failure_reason, sent_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9, CASE WHEN $8='sent' THEN now() END)
+       ON CONFLICT (event_id, recipient, channel) DO NOTHING`,
+      [eventId, parcel.id, channel, to, trigger, channel === 'email' ? subject : null, text, ok ? 'sent' : 'failed', ok ? null : `Invalid ${channel === 'sms' ? 'phone number' : 'email address'}`]);
+    n += r.rowCount;
+  }
+  return n;
+}
+module.exports = { queue, NOTIFY_ON };
