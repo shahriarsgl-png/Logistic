@@ -12,7 +12,8 @@ const { dateStr } = require('./lib/time');
 const PROD = process.env.NODE_ENV === 'production';
 const ADMIN_USER = process.env.ADMIN_USER || 'admin';
 const ADMIN_PASSWORD = process.env.DISPATCHER_PASSWORD || process.env.ADMIN_PASSWORD || (PROD ? '' : 'admin123');
-const baseUrl = req => process.env.PUBLIC_URL || (req.headers['x-forwarded-proto'] || req.protocol) + '://' + req.headers.host;
+const PUBLIC = (process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL || '').replace(/\/+$/, '');
+const baseUrl = req => PUBLIC || (req.headers['x-forwarded-proto'] || req.protocol) + '://' + req.headers.host;
 const ah = fn => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 const SCOPES = ['all', 'real', 'sample'];
 const scopeOf = q => (SCOPES.includes(q) ? q : 'all');
@@ -139,7 +140,7 @@ function createApp() {
 async function main() {
   if (PROD && !ADMIN_PASSWORD) console.warn('DISPATCHER_PASSWORD is not set: admin login is disabled');
   const applied = await db.migrate(); if (applied.length) console.log('Migrations applied:', applied.join(', '));
-  await seed.bootData(process.env.PUBLIC_URL || 'http://localhost:' + (process.env.PORT || 3000));
+  await seed.bootData(PUBLIC || 'http://localhost:' + (process.env.PORT || 3000));
   const port = process.env.PORT || 3000;
   createApp().listen(port, () => console.log(`SwiftRoute Logistic listening on :${port}`));
 }

@@ -53,7 +53,7 @@ function ago(ms) {
   if (!ms) return 'not seen yet'; const s = (Date.now() - ms) / 1000;
   if (s < 45) return 'just now'; if (s < 90) return '1 min ago'; if (s < 3600) return Math.round(s / 60) + ' min ago'; if (s < 86400) return Math.round(s / 3600) + ' h ago'; return Math.round(s / 86400) + ' d ago';
 }
-const linkify = text => String(text).split(/(https?:\/\/[^\s]+)/).map((p, i) => (i % 2 ? h('a', { href: p, target: '_blank', rel: 'noopener' }, p.replace(/^https?:\/\//, '').slice(0, 42)) : p));
+const linkify = text => String(text).split(/(https?:\/\/[^\s]+)/).map((p, i) => (i % 2 ? h('a', { href: p, target: '_blank', rel: 'noopener', onclick: e => e.stopPropagation() }, p.replace(/^https?:\/\//, '').slice(0, 42)) : p));
 function toast(msg, type = '', ms = 3200) { const t = h('div', { class: 'toast ' + type, role: 'status' }, type === 'ok' ? icon('check', 16) : type === 'err' ? icon('alert', 16) : null, msg); document.body.append(t); setTimeout(() => t.remove(), ms); }
 function copyText(t) { return (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => toast('Copied', 'ok', 1600), () => toast('Select the text and copy it manually')); }
 function openLayer(variant, nodes, onClose) {
