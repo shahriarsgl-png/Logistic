@@ -1,6 +1,6 @@
 'use strict';
 const KEY = 'sr_admin_token';
-const S = { route: 'dashboard', data: null, scope: localStorage.getItem('sr_scope') || 'all', lastOk: 0, es: null, t: null, layer: null, layerId: null, sel: new Set(), f: { q: '', status: '', driver: '', delayed: false, all: false }, nf: { channel: '', status: '', q: '' }, report: null, photos: {} };
+const S = { route: 'dashboard', data: null, scope: localStorage.getItem('sr_scope') || 'all', lastOk: 0, es: null, t: null, layer: null, layerId: null, sel: new Set(), f: { q: '', status: '', driver: '', delayed: false, all: true }, nf: { channel: '', status: '', q: '', all: true }, report: null, photos: {} };
 const api = makeApi(KEY, () => showLogin());
 const isFinal = p => p.status === 'delivered' || p.status === 'failed';
 const ROUTES = [['dashboard', 'Dashboard', 'grid'], ['parcels', 'Parcels', 'package'], ['drivers', 'Drivers', 'users'], ['import', 'Manifest Import', 'upload'], ['notifications', 'Notifications', 'bell'], ['reports', 'Daily Reports', 'chart']];
@@ -221,11 +221,12 @@ const notifView = {
   mount() {
     const f = S.nf; nv = {}; nv.q = h('input', { type: 'search', placeholder: 'Search tracking number or recipient…', value: f.q, oninput: e => { f.q = e.target.value; clearTimeout(nv.t); nv.t = setTimeout(notifView.update, 250); } });
     nv.ch = h('select', { onchange: e => { f.channel = e.target.value; notifView.update(); } }, [['', 'SMS and email'], ['sms', 'SMS only'], ['email', 'Email only']].map(([v, l]) => h('option', { value: v }, l))); nv.st = h('select', { onchange: e => { f.status = e.target.value; notifView.update(); } }, [['', 'Any delivery status'], ['sent', 'Sent'], ['failed', 'Failed'], ['queued', 'Queued']].map(([v, l]) => h('option', { value: v }, l)));
+    nv.dt = h('select', { onchange: e => { f.all = e.target.value === 'all'; notifView.update(); } }, [['all', 'All dates'], ['day', 'Selected date only']].map(([v, l]) => h('option', { value: v }, l))); nv.dt.value = f.all ? 'all' : 'day';
     nv.ch.value = f.channel; nv.st.value = f.status; nv.sum = h('div', { class: 'kpis' }); nv.list = h('div', { class: 'tablewrap' });
-    fill($('#main'), head('Notification history', 'Simulated SMS and email sent to customers. Each event notifies each recipient exactly once.'), nv.sum, h('div', { class: 'toolbar' }, h('div', { class: 'searchbox' }, icon('search', 17), nv.q), nv.ch, nv.st), nv.list);
+    fill($('#main'), head('Notification history', 'Simulated SMS and email sent to customers. Each event notifies each recipient exactly once.'), nv.sum, h('div', { class: 'toolbar' }, h('div', { class: 'searchbox' }, icon('search', 17), nv.q), nv.dt, nv.ch, nv.st), nv.list);
   },
   async update() {
-    const f = S.nf; let rows; try { rows = await api(`/api/admin/notifications?date=${S.f.all ? 'all' : $('#date').value}&scope=${S.scope}&channel=${f.channel}&status=${f.status}&q=${encodeURIComponent(f.q)}`); } catch { return; }
+    const f = S.nf; let rows; try { rows = await api(`/api/admin/notifications?date=${f.all ? 'all' : $('#date').value}&scope=${S.scope}&channel=${f.channel}&status=${f.status}&q=${encodeURIComponent(f.q)}`); } catch { return; }
     const c = s => rows.filter(n => n.status === s).length;
     fill(nv.sum, [['total', 'Messages', rows.length, 'msg'], ['delivered', 'Sent', c('sent'), 'check'], ['failed', 'Failed', c('failed'), 'alert'], ['assigned', 'SMS', rows.filter(n => n.channel === 'sms').length, 'phone'], ['picked_up', 'Email', rows.filter(n => n.channel === 'email').length, 'mail']].map(([cl, l, v, i]) => h('div', { class: 'kpi ' + cl }, h('span', { class: 'ki' }, icon(i, 22)), h('span', {}, h('b', {}, v), h('span', { class: 'l' }, l)))));
     fill(nv.list, rows.length ? h('table', {}, h('thead', {}, h('tr', {}, ['Time', 'Channel', 'Recipient', 'Parcel', 'Event', 'Message', 'Delivery'].map(x => h('th', {}, x)))), h('tbody', {}, rows.map(n => h('tr', { class: 'click', onclick: () => openParcel(n.parcelId) },
