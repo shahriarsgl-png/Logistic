@@ -6,6 +6,28 @@ const HEAD = {
   imported: 'Your parcel is registered', assigned: 'A driver has been assigned', picked_up: 'Picked up by the driver', out_for_delivery: 'Out for delivery today',
   delivered: 'Delivered. Enjoy!', failed: 'We could not deliver your parcel'
 };
+let HOT = {}; loadHotlines().then(t => { HOT = t; if (last) load(true); });
+const post = (path, body) => fetch('/api/track/' + encodeURIComponent(token) + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(async r => { const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || 'Something went wrong'); return j; });
+function helpCard(d) {
+  const rows = [];
+  if (d.driver) rows.push(h('div', { class: 'row', style: 'justify-content:space-between;gap:10px' }, h('span', {}, icon('truck', 16), ' Your driver: ', h('b', {}, d.driver.name))));
+  if (HOT.customer) rows.push(h('div', { class: 'row', style: 'justify-content:space-between;gap:10px' }, h('span', {}, d.status === 'failed' ? 'We will contact you to arrange a new attempt. Questions?' : 'Need help with this parcel?'), h('a', { class: 'btn ghost sm', href: telHref(HOT.customer) }, icon('phone', 15), 'Call ' + HOT.customer)));
+  return rows.length ? h('div', { class: 'card mt2', style: 'padding:14px 16px;display:grid;gap:10px' }, rows) : null;
+}
+function rateCard(d) {
+  if (d.status !== 'delivered') return null;
+  if (d.rating) return h('div', { class: 'card mt2', style: 'padding:14px 16px' }, h('b', {}, 'Thank you for your feedback'), h('div', { class: 'muted small mt' }, 'You rated this delivery ' + d.rating.value + ' out of 5' + (d.rating.comment ? ': "' + d.rating.comment + '"' : '')));
+  let val = 0; const stars = [1, 2, 3, 4, 5].map(n => h('button', { type: 'button', class: 'star', 'aria-label': n + ' star' + (n > 1 ? 's' : ''), onclick: () => { val = n; stars.forEach((b, i) => { b.textContent = i < n ? '★' : '☆'; }); } }, '☆'));
+  const note = h('input', { placeholder: 'Tell us more (optional)', maxlength: 300 });
+  return h('div', { class: 'card mt2', style: 'padding:14px 16px', id: 'rate' }, h('b', {}, 'Rate your delivery'), h('div', { class: 'stars mt' }, stars), h('div', { class: 'mt' }, note),
+    h('button', { class: 'btn mt', type: 'button', onclick: async () => { if (!val) return toast('Please choose 1 to 5 stars', 'err'); try { await post('/rate', { rating: val, comment: note.value }); toast('Thank you for rating!', 'ok'); etag = null; load(); } catch (e) { toast(e.message, 'err'); } } }, 'Send rating'));
+}
+function prefCard(d) {
+  if (d.status === 'delivered') return null;
+  const sel = h('select', { onchange: async e => { try { await post('/prefs', { pref: e.target.value }); toast('Saved', 'ok'); etag = null; } catch (x) { toast(x.message, 'err'); } } }, [['both', 'SMS and email'], ['sms', 'SMS only'], ['email', 'Email only'], ['none', 'No messages']].map(([v, l]) => h('option', { value: v }, l)));
+  sel.value = d.notifyPref || 'both';
+  return h('div', { class: 'card mt2', style: 'padding:14px 16px' }, h('label', { class: 'lbl', for: 'np' }, 'Send me updates by'), (sel.id = 'np', sel));
+}
 function render(d) {
   const st = d.status, failed = st === 'failed', idx = STAGES.indexOf(failed ? 'out_for_delivery' : st) + (st === 'delivered' ? 0 : 0), end = failed || st === 'delivered';
   const reach = st === 'delivered' ? 4 : failed ? 4 : idx, fillPct = 80 * reach / 4;
@@ -23,13 +45,15 @@ function render(d) {
     d.delayed && !end ? h('div', { class: 'notice' }, icon('clock', 18), h('div', {}, 'Running a little late', h('small', {}, 'Thank you for your patience. The driver is working through today\'s route.'))) : null,
     failed && d.failure ? h('div', { class: 'notice bad' }, icon('alert', 18), h('div', {}, 'Delivery failed: ' + (d.failure.reason || 'Delivery problem'), d.failure.note ? h('small', {}, '"' + d.failure.note + '"') : null, h('small', {}, 'We will contact you to arrange a new delivery.'))) : null,
     st === 'delivered' ? h('div', { class: 'notice ok' }, icon('check', 18), h('div', {}, 'Delivered' + (d.updatedAt ? ' at ' + hm(d.updatedAt) : ''), d.deliveryNote ? h('small', {}, '"' + d.deliveryNote + '"') : null, d.hasProof ? h('small', {}, 'Proof of delivery was recorded by the driver.') : null)) : null,
+    helpCard(d), rateCard(d), prefCard(d),
     h('h4', { class: 'muted mt2 small', style: 'text-transform:uppercase;letter-spacing:.07em' }, 'Parcel details'), h('dl', { class: 'info mt' }, rows.map(r => [h('dt', {}, r[0]), h('dd', {}, r[1])])),
     h('h4', { class: 'muted mt2 small', style: 'text-transform:uppercase;letter-spacing:.07em' }, 'Delivery progress'),
     h('ul', { class: 'tl mt' }, d.timeline.map((t, i) => h('li', { class: t.status + (i === d.timeline.length - 1 ? ' now' : '') }, t.label, h('small', {}, dt(t.at)), t.reason ? h('small', {}, 'Reason: ' + t.reason) : null, t.note ? h('small', {}, '"' + t.note + '"') : null))));
   document.title = d.trackingNumber + ' · ' + d.statusLabel;
   if (prev && prev !== 'delivered' && st === 'delivered') confetti(); prev = st;
 }
-async function load() {
+async function load(force) {
+  if (force) etag = null;
   try {
     const r = await fetch('/api/track/' + encodeURIComponent(token), { headers: etag ? { 'If-None-Match': etag } : {} });
     if (r.status === 304) last = Date.now();

@@ -54,6 +54,10 @@ function createApp() {
   // ----- public: customer tracking (no login) -----
   const cache = new Map();
   svc.bus.on('change', () => cache.clear());
+  const rateLimit = auth.limiter(30, 10 * 60 * 1000);
+  const limited = (req, res, next) => (rateLimit(req.ip) ? next() : res.status(429).json({ error: 'Too many requests. Please wait a few minutes.' }));
+  app.post('/api/track/:token/rate', limited, ah(async (req, res) => res.json(await svc.rate(req.params.token, req.body.rating, req.body.comment))));
+  app.post('/api/track/:token/prefs', limited, ah(async (req, res) => res.json(await svc.setNotifyPref(req.params.token, req.body.pref))));
   app.get('/api/track/:token', ah(async (req, res) => {
     const tk = String(req.params.token).slice(0, 60); let hit = cache.get(tk);
     if (!hit || Date.now() - hit.at > 5000) {
@@ -141,7 +145,8 @@ async function main() {
   if (PROD && !ADMIN_PASSWORD) console.warn('DISPATCHER_PASSWORD is not set: admin login is disabled');
   const applied = await db.migrate(); if (applied.length) console.log('Migrations applied:', applied.join(', '));
   await seed.bootData(PUBLIC || 'http://localhost:' + (process.env.PORT || 3000));
-  const port = process.env.PORT || 3000;
+  const port = process.env.PORT || 3000, base = PUBLIC || 'http://localhost:' + port;
+  setInterval(() => svc.alertDelays(base).catch(e => console.error('delay alert failed', e.message)), 5 * 60e3).unref();
   createApp().listen(port, () => console.log(`SwiftRoute Logistic listening on :${port}`));
 }
 if (require.main === module) main().catch(e => { console.error('Startup failed:', e.message); process.exit(1); });

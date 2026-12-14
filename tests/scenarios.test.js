@@ -18,8 +18,8 @@ test('Scenario 1: live tracking, dispatcher sync, notifications, no duplicates',
   assert.equal(t0.trackingNumber, tn); assert.equal(t0.statusLabel, 'Assigned to Driver');
   assert.deepEqual(t0.timeline.map(x => x.label), ['Manifest Imported', 'Assigned to Driver']);
   assert.ok(t0.estimate, 'estimate present');
-  for (const k of ['address', 'phone', 'email', 'driver', 'driverName', 'recipientName']) assert.ok(!(k in t0), `public payload must not expose ${k}`);
-  assert.ok(!JSON.stringify(t0).includes('1 Test Road') && !JSON.stringify(t0).includes('1234-5678') && !JSON.stringify(t0).includes('Minjun'));
+  for (const k of ['address', 'phone', 'email', 'driverName', 'recipientName']) assert.ok(!(k in t0), `public payload must not expose ${k}`);
+  assert.ok(!JSON.stringify(t0).includes('1 Test Road') && !JSON.stringify(t0).includes('1234-5678') && !JSON.stringify(t0).includes('Minjun Kim') && !JSON.stringify(t0).includes('9000-'), 'driver full name and phone stay private');
   assert.equal((await step(d1, p.id, 'picked_up')).body.parcel.status, 'picked_up');
   const out = await step(d1, p.id, 'out_for_delivery'); const outEvent = out.body;
   assert.equal(outEvent.applied, true);

@@ -111,3 +111,5 @@ img.proof{width:100%;max-height:280px;object-fit:cover;border-radius:14px;border
 
 .hotlines{max-width:980px;margin:0 auto 22px;padding:0 20px;display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px}.hotlines.hide{display:none}
 .hotlines .hot{display:flex;flex-direction:column;gap:4px;text-decoration:none;color:inherit;padding:16px 18px}.hotlines .hot .hl{font-size:12.5px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--muted)}.hotlines .hot b{font-size:22px;color:var(--navy,#0b2c4f)}.hotlines .hot:hover{box-shadow:0 6px 18px rgba(11,44,79,.14)}
+
+.stars{display:flex;gap:6px}.star{background:none;border:0;font-size:32px;line-height:1;color:#f5a623;cursor:pointer;padding:2px 4px;min-width:44px;min-height:44px}.star:focus-visible{outline:2px solid var(--blue);border-radius:8px}
