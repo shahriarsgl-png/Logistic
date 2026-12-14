@@ -11,3 +11,9 @@ fetch('/api/demo-links').then(r => r.json()).then(list => {
   if (!Array.isArray(list) || !list.length) return; const box = $('#demo'); box.classList.remove('hide');
   list.forEach(d => box.append(h('button', { type: 'button', onclick: () => { $('#tn').value = d.tracking; $('#p4').value = d.phone4; $('#f').requestSubmit(); } }, d.tracking)));
 }).catch(() => {});
+
+loadHotlines().then(t => {
+  const box = $('#hot'), items = [['Customer hotline', 'Questions about your parcel', t.customer], ['Driver hotline', 'For SwiftRoute drivers', t.driver]].filter(x => x[2]);
+  if (!items.length) return; box.classList.remove('hide');
+  items.forEach(([title, sub, num]) => box.append(h('a', { class: 'card hot', href: telHref(num) }, h('span', { class: 'hl' }, title), h('b', {}, num), h('span', { class: 'muted small' }, sub))));
+});

@@ -126,3 +126,5 @@ async function flush() {
 window.addEventListener('online', () => { backoff = 1000; flush(); }); window.addEventListener('offline', () => setNet(false));
 setInterval(() => { if (!$('#app').classList.contains('hide')) (queue.length ? flush() : refresh()); }, 20000);
 localStorage.getItem(TK) ? showApp() : showLogin();
+
+loadHotlines().then(t => { if (t.driver) { const e = $('#dhot'); e.classList.remove('hide'); e.append('Need help? Call the driver hotline: ', h('a', { href: telHref(t.driver) }, t.driver)); } });

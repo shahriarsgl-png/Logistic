@@ -34,7 +34,7 @@ function createApp() {
   app.use((req, res, next) => express.json({ limit: req.path === '/api/admin/manifest' ? '4mb' : '1mb' })(req, res, next));
 
   app.get('/health', ah(async (req, res) => { await db.query('SELECT 1'); res.json({ ok: true, time: new Date().toISOString() }); }));
-  app.get('/api/config', (req, res) => res.json({ statuses: STATUSES, labels: LABEL, failReasons: FAIL_REASONS, today: dateStr() }));
+  app.get('/api/config', (req, res) => res.json({ statuses: STATUSES, labels: LABEL, failReasons: FAIL_REASONS, today: dateStr(), hotlines: { customer: (process.env.CUSTOMER_HOTLINE || '').slice(0, 30), driver: (process.env.DRIVER_HOTLINE || '').slice(0, 30) } }));
 
   // ----- auth -----
   const loginLimit = auth.limiter(10, 10 * 60 * 1000);

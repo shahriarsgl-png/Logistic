@@ -81,3 +81,7 @@ function confetti() {
   for (let i = 0; i < 46; i++) { const c = h('i', { class: 'conf', style: `left:${Math.random() * 100}vw;background:${cols[i % 5]};animation-delay:${Math.random() * .5}s;animation-duration:${1.8 + Math.random()}s` }); document.body.append(c); setTimeout(() => c.remove(), 3200); }
 }
 function downloadBlob(blob, name) { const a = h('a', { href: URL.createObjectURL(blob), download: name }); document.body.append(a); a.click(); a.remove(); }
+
+// Hotline numbers come from the server config (CUSTOMER_HOTLINE / DRIVER_HOTLINE), so they can change without a code change.
+const telHref = n => 'tel:' + String(n).replace(/[^\d+]/g, '');
+const loadHotlines = () => fetch('/api/config').then(r => r.json()).then(c => c.hotlines || {}).catch(() => ({}));
