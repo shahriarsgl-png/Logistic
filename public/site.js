@@ -14,7 +14,7 @@
     ft.className = 'sitefoot';
     ft.append(h('div', { class: 'sf-grid' }, h('div', {}, brand(''), h('p', { class: 'sf-about' }, 'Domestic and international shipping with doorstep pickup and real-time parcel tracking.')),
       h('div', {}, h('h4', {}, 'Ship'), h('a', { href: '/ship' }, 'Book and schedule a pickup'), h('a', { href: '/rates' }, 'Calculate rates'), h('a', { href: '/services' }, 'All services'), h('a', { href: '/domestic' }, 'Domestic shipping'), h('a', { href: '/international' }, 'International shipping')),
-      h('div', {}, h('h4', {}, 'Business'), h('a', { href: '/business' }, 'Bulk shipping'), h('a', { href: '/dispatcher' }, 'Admin login'), h('a', { href: '/driver' }, 'Driver app')),
+      h('div', {}, h('h4', {}, 'Business'), h('a', { href: '/bulk' }, 'Bulk booking from a file'), h('a', { href: '/business' }, 'Bulk shipping'), h('a', { href: '/dispatcher' }, 'Admin login'), h('a', { href: '/driver' }, 'Driver app')),
       h('div', {}, h('h4', {}, 'Support'), h('a', { href: '/#track' }, 'Track a shipment'), h('a', { href: '/#contact' }, 'Contact'), h('a', { href: '/about' }, 'About this project'))),
       h('p', { class: 'sf-copy' }, 'SwiftRoute Logistic · Cloud Computing project, Kyungsung University. Shipping prices shown on this site are indicative estimates.'));
   }

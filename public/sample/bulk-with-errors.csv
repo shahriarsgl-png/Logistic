@@ -1,0 +1,5 @@
+recipient_name,recipient_phone,recipient_email,address,city,postal_code,weight_kg,contents,declared_value,service,reference,delivery_instructions,length_cm,width_cm,height_cm
+Minho Park,010-9876-5432,minho@example.com,5 Teheran-ro,Seoul,06133,2.5,Books,40,,ORD-1001,Leave with the concierge,30,20,10
+Jisoo Lee,010-2222-3333,jisoo@example.com,88 Jungang-daero,Daegu,41911,1.2,Phone case,15,,ORD-1002,,,,
+Eunji Choi,010-4444-5555,eunji@example.com,12 Gwangan-ro,Busan,48300,4,Shoes,90,express,ORD-1003,Call on arrival,,,
+,010,not-an-email,,Seoul,,abc,Toys,,fast,ORD-1001,,,,
