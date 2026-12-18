@@ -431,3 +431,15 @@ body.home .roles{max-width:1180px;margin:0 auto;padding:30px 20px 0}
 .wiz-nav+*{margin-top:0}.ship-card .ptype{border:0;border-radius:0;overflow:visible}
 .pkg-h .btn.sm{margin-left:auto}
 .req{color:#D93025;font-weight:800}
+/* ---- v15 customer account and invoice ---- */
+.acct-wrap{max-width:1000px;margin:0 auto}.addr-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:14px}
+.acct-wrap .ptype{margin:0 0 4px}.acct-wrap form .lbl{margin-top:12px}.acct-wrap form input{width:100%}
+.tbl .r,.inv-lines th.r{text-align:right}.inv-lines tfoot td{font-weight:800;font-size:18px;border-top:2px solid var(--navy)}
+.invoice{max-width:820px;margin:0 auto;background:#fff;border:1px solid var(--line);border-radius:18px;padding:34px;box-shadow:0 10px 30px rgba(10,34,80,.08)}
+.inv-top{display:flex;justify-content:space-between;gap:20px;align-items:flex-start;flex-wrap:wrap}.inv-logo{height:46px}.inv-meta{text-align:right}.inv-meta h1{margin:0;font-size:32px;color:var(--navy)}
+.inv-grid{display:grid;grid-template-columns:1fr 1fr;gap:24px;margin:26px 0}.inv-grid h4{margin:0 0 6px;color:var(--muted);text-transform:uppercase;letter-spacing:.07em;font-size:12px}
+.topnav .acct .t{display:none}.topnav .acct{display:inline-flex;align-items:center;gap:6px}
+@media(max-width:900px){.topnav .acct .t{display:inline}.inv-grid{grid-template-columns:1fr}.invoice{padding:20px}.inv-meta{text-align:left}}
+@media print{.topnav,#site-header,#site-footer,.noprint,.sitefoot{display:none!important}body,.sec{background:#fff!important;padding:0!important}.invoice{border:0;box-shadow:none;padding:0}.sec-in{max-width:none}}
+.inv-brand{font-weight:800;font-size:26px;color:var(--navy);letter-spacing:-.02em;line-height:1}.inv-brand small{display:block;font-size:11px;letter-spacing:.3em;color:var(--orange);margin-top:4px}
+.invoice-page .topnav{background:#102F60!important}

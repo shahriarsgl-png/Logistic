@@ -7,14 +7,14 @@
   if (hdr) {
     const toggle = h('button', { class: 'iconbtn nav-toggle', 'aria-label': 'Open menu', 'aria-expanded': 'false', onclick: () => { const o = hdr.classList.toggle('open'); toggle.setAttribute('aria-expanded', o); } }, icon('menu', 22));
     hdr.className = 'topnav ' + (hdr.className || '');
-    hdr.append(h('div', { class: 'tn-in' }, brand(''), h('nav', { 'aria-label': 'Main' }, NAV.map(([href, label]) => h('a', { href, class: href === here ? 'on' : '' }, label)), h('a', { class: 'btn sm', href: '/dispatcher' }, 'Admin login')), toggle));
+    hdr.append(h('div', { class: 'tn-in' }, brand(''), h('nav', { 'aria-label': 'Main' }, NAV.map(([href, label]) => h('a', { href, class: href === here ? 'on' : '' }, label)), h('a', { class: 'acct', href: '/account', title: custSignedIn() ? 'My account' : 'Sign in or create an account', 'aria-label': 'My account' }, icon('user', 20), h('span', { class: 't' }, custSignedIn() ? (custName().split(' ')[0] || 'My account') : 'My account')), h('a', { class: 'btn sm', href: '/dispatcher' }, 'Admin login')), toggle));
   }
   const ft = document.getElementById('site-footer');
   if (ft) {
     ft.className = 'sitefoot';
     ft.append(h('div', { class: 'sf-grid' }, h('div', {}, brand(''), h('p', { class: 'sf-about' }, 'Domestic and international shipping with doorstep pickup and real-time parcel tracking.')),
       h('div', {}, h('h4', {}, 'Ship'), h('a', { href: '/ship' }, 'Book and schedule a pickup'), h('a', { href: '/rates' }, 'Calculate rates'), h('a', { href: '/services' }, 'All services'), h('a', { href: '/domestic' }, 'Domestic shipping'), h('a', { href: '/international' }, 'International shipping')),
-      h('div', {}, h('h4', {}, 'Business'), h('a', { href: '/bulk' }, 'Bulk booking from a file'), h('a', { href: '/business' }, 'Bulk shipping'), h('a', { href: '/dispatcher' }, 'Admin login'), h('a', { href: '/driver' }, 'Driver app')),
+      h('div', {}, h('h4', {}, 'Business'), h('a', { href: '/bulk' }, 'Bulk booking from a file'), h('a', { href: '/account' }, 'My account'), h('a', { href: '/business' }, 'Bulk shipping'), h('a', { href: '/dispatcher' }, 'Admin login'), h('a', { href: '/driver' }, 'Driver app')),
       h('div', {}, h('h4', {}, 'Support'), h('a', { href: '/#track' }, 'Track a shipment'), h('a', { href: '/#contact' }, 'Contact'), h('a', { href: '/about' }, 'About this project'))),
       h('p', { class: 'sf-copy' }, 'SwiftRoute Logistic · Cloud Computing project, Kyungsung University. Shipping prices shown on this site are indicative estimates.'));
   }

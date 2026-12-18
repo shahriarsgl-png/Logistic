@@ -93,3 +93,10 @@ function downloadBlob(blob, name) { const a = h('a', { href: URL.createObjectURL
 // Hotline numbers come from the server config (CUSTOMER_HOTLINE / DRIVER_HOTLINE), so they can change without a code change.
 const telHref = n => 'tel:' + String(n).replace(/[^\d+]/g, '');
 const loadHotlines = () => fetch('/api/config').then(r => r.json()).then(c => c.hotlines || {}).catch(() => ({}));
+
+// ---- customer account (public site) ----
+const CUST_KEY = 'sr_cust', custApi = makeApi(CUST_KEY, () => custSignOut(true));
+const custSignedIn = () => { try { return !!localStorage.getItem(CUST_KEY); } catch { return false; } };
+const custName = () => { try { return localStorage.getItem(CUST_KEY + '_name') || ''; } catch { return ''; } };
+function custSignIn(token, name) { try { localStorage.setItem(CUST_KEY, token); localStorage.setItem(CUST_KEY + '_name', name || ''); } catch { /* storage blocked */ } }
+function custSignOut() { try { localStorage.removeItem(CUST_KEY); localStorage.removeItem(CUST_KEY + '_name'); } catch { /* storage blocked */ } }

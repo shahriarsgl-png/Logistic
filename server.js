@@ -10,6 +10,7 @@ const rates = require('./lib/rates');
 const bookings = require('./lib/bookings');
 const intl = require('./lib/international');
 const bulk = require('./lib/bulk');
+const customers = require('./lib/customers');
 const { STATUSES, LABEL, FAIL_REASONS } = require('./lib/status');
 const { dateStr } = require('./lib/time');
 
@@ -85,9 +86,23 @@ function createApp() {
   const quoteLimit = auth.limiter(60, 10 * 60 * 1000);
   app.get('/api/rates/meta', ah(async (req, res) => res.json(await rates.publicMeta())));
   app.post('/api/rates/quote', ah(async (req, res) => { if (!quoteLimit(req.ip)) return res.status(429).json({ error: 'Too many rate requests. Please wait a few minutes.' }); res.json(await rates.quote(req.body, dateStr())); }));
+  const optCustomer = req => { const t = auth.verify(auth.bearerOf(req)); return t && t.r === 'customer' ? t.c : null; };
+  const cust = auth.need('customer'), custLogin = auth.limiter(process.env.NODE_ENV === 'test' ? 1000 : 10, 10 * 60 * 1000), custReg = auth.limiter(process.env.NODE_ENV === 'test' ? 1000 : 8, 60 * 60 * 1000);
+  app.post('/api/customer/register', ah(async (req, res) => { if (!custReg(req.ip)) return res.status(429).json({ error: 'Too many sign-ups from this connection. Please try again later.' }); res.json(await customers.register(req.body)); }));
+  app.post('/api/customer/login', ah(async (req, res) => { if (!custLogin(req.ip + ':' + String((req.body || {}).email || '').toLowerCase())) return res.status(429).json({ error: 'Too many attempts. Please wait a few minutes and try again.' }); res.json(await customers.login(req.body)); }));
+  app.get('/api/customer/me', cust, ah(async (req, res) => res.json(await customers.getMe(req.user.c))));
+  app.put('/api/customer/me', cust, ah(async (req, res) => res.json(await customers.updateMe(req.user.c, req.body))));
+  app.post('/api/customer/password', cust, ah(async (req, res) => res.json(await customers.changePassword(req.user.c, req.body))));
+  app.get('/api/customer/addresses', cust, ah(async (req, res) => res.json(await customers.listAddresses(req.user.c))));
+  app.post('/api/customer/addresses', cust, ah(async (req, res) => res.json(await customers.saveAddress(req.user.c, null, req.body))));
+  app.put('/api/customer/addresses/:id', cust, ah(async (req, res) => res.json(await customers.saveAddress(req.user.c, parseInt(req.params.id, 10) || 0, req.body))));
+  app.delete('/api/customer/addresses/:id', cust, ah(async (req, res) => res.json(await customers.deleteAddress(req.user.c, parseInt(req.params.id, 10) || 0))));
+  app.get('/api/customer/shipments', cust, ah(async (req, res) => res.json(await customers.shipments(req.user.c))));
+  app.get('/api/customer/invoices', cust, ah(async (req, res) => res.json(await customers.invoices(req.user.c))));
+  app.get('/api/customer/invoices/:id', cust, ah(async (req, res) => res.json(await customers.invoice(req.user.c, parseInt(req.params.id, 10) || 0))));
   const bookLimit = auth.limiter(12, 10 * 60 * 1000);
   app.get('/api/pickup/slots', ah(async (req, res) => res.json(await bookings.slots(String(req.query.date || '')))));
-  app.post('/api/bookings', ah(async (req, res) => { if (!bookLimit(req.ip)) return res.status(429).json({ error: 'Too many bookings from this connection. Please wait a few minutes.' }); res.json(await bookings.createBooking(req.body, baseUrl(req))); }));
+  app.post('/api/bookings', ah(async (req, res) => { if (!bookLimit(req.ip)) return res.status(429).json({ error: 'Too many bookings from this connection. Please wait a few minutes.' }); res.json(await bookings.createBooking(req.body, baseUrl(req), optCustomer(req))); }));
   app.get('/api/demo-links', ah(async (req, res) => {
     const r = await db.query(`SELECT tracking_number, right(regexp_replace(recipient_phone,'\\D','','g'),4) AS p4 FROM parcels WHERE is_sample AND recipient_phone IS NOT NULL ORDER BY id LIMIT 4`);
     res.json(r.rows.map(x => ({ tracking: x.tracking_number, phone4: x.p4 })));
@@ -127,7 +142,7 @@ function createApp() {
   app.put('/api/admin/rates/countries/:code', admin, ah(async (req, res) => res.json(await rates.saveCountry(actor(req), String(req.params.code).toUpperCase().slice(0, 2), req.body))));
   const T = process.env.NODE_ENV === 'test' ? 100 : 1, bulkPrev = auth.limiter(20 * T, 10 * 60 * 1000), bulkBook = auth.limiter(6 * T, 10 * 60 * 1000);
   app.post('/api/bulk/preview', ah(async (req, res) => { if (!bulkPrev(req.ip)) return res.status(429).json({ error: 'Too many uploads from this connection. Please wait a few minutes.' }); res.json(await bulk.preview(req.body)); }));
-  app.post('/api/bulk/book', ah(async (req, res) => { if (!bulkBook(req.ip)) return res.status(429).json({ error: 'Too many bulk bookings from this connection. Please wait a few minutes.' }); res.json(await bulk.createBulk(req.body, baseUrl(req))); }));
+  app.post('/api/bulk/book', ah(async (req, res) => { if (!bulkBook(req.ip)) return res.status(429).json({ error: 'Too many bulk bookings from this connection. Please wait a few minutes.' }); res.json(await bulk.createBulk(req.body, baseUrl(req), optCustomer(req))); }));
   app.get('/api/intl/meta', (req, res) => res.json({ contentTypes: intl.CONTENT_TYPES, incoterms: intl.INCOTERMS, restricted: ['Weapons, firearms and ammunition', 'Explosives, fireworks and flammable liquids or aerosols', 'Loose or damaged lithium batteries', 'Illegal drugs and controlled substances', 'Cash, banknotes and counterfeit goods', 'Live animals and human remains', 'Radioactive, toxic or poisonous materials'] }));
   app.get('/api/admin/international', admin, ah(async (req, res) => res.json(await intl.list({ stage: req.query.stage }))));
   app.post('/api/admin/parcels/:id/milestone', admin, ah(async (req, res) => res.json(await intl.milestone(parseInt(req.params.id, 10) || 0, req.body, actor(req), baseUrl(req)))));
@@ -156,7 +171,7 @@ function createApp() {
   const page = f => (req, res) => res.sendFile(path.join(__dirname, 'public', f));
   app.get(['/dispatcher', '/admin'], page('admin.html'));
   app.get('/t/:token', page('parcel.html'));
-  for (const f of ['rates', 'services', 'domestic', 'international', 'business', 'ship', 'bulk']) app.get('/' + f, page(f + '.html'));
+  for (const f of ['rates', 'services', 'domestic', 'international', 'business', 'ship', 'bulk', 'account', 'invoice']) app.get('/' + f, page(f + '.html'));
   app.use(express.static(path.join(__dirname, 'public'), { extensions: ['html'], maxAge: '5m' }));
   app.use('/api', (req, res) => res.status(404).json({ error: 'Not found' }));
   app.use((req, res) => res.status(404).sendFile(path.join(__dirname, 'public', '404.html')));
