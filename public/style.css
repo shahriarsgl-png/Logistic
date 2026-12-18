@@ -447,3 +447,6 @@ body.home .roles{max-width:1180px;margin:0 auto;padding:30px 20px 0}
 .authcard .logo{width:128px;height:auto;max-height:none;object-fit:contain;border-radius:0;box-shadow:none;aspect-ratio:560/728;margin:0 auto 10px}
 .authcard .logo{border-radius:18px;box-shadow:0 8px 22px rgba(10,34,80,.28)}
 .authcard .logo{border-radius:0;box-shadow:none;width:120px;aspect-ratio:518/704}
+.authcard .logo{aspect-ratio:560/728;width:132px}
+.authcard .logo{aspect-ratio:auto;height:auto;width:140px}
+.authcard .logo{width:200px;height:auto;aspect-ratio:auto;object-fit:contain;border-radius:0;box-shadow:none;margin:0 auto 14px}
