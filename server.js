@@ -75,6 +75,7 @@ function createApp() {
     if (!lookupLimit(req.ip)) return res.status(429).json({ error: 'Too many attempts. Please try again in a few minutes.' });
     res.json({ token: await svc.lookup((req.body || {}).tracking, (req.body || {}).phone4) });
   }));
+  app.get('/api/public-stats', ah(async (req, res) => res.json(await svc.publicStats())));
   app.get('/api/demo-links', ah(async (req, res) => {
     const r = await db.query(`SELECT tracking_number, right(regexp_replace(recipient_phone,'\\D','','g'),4) AS p4 FROM parcels WHERE is_sample AND recipient_phone IS NOT NULL ORDER BY id LIMIT 4`);
     res.json(r.rows.map(x => ({ tracking: x.tracking_number, phone4: x.p4 })));
@@ -107,6 +108,7 @@ function createApp() {
   app.get('/api/admin/manifests', admin, ah(async (req, res) => res.json((await db.query('SELECT id, filename, shop, uploaded_by, total_rows, imported_count, duplicate_count, error_count, is_sample, created_at FROM manifests ORDER BY id DESC LIMIT 30')).rows
     .map(m => ({ id: m.id, filename: m.filename, shop: m.shop, by: m.uploaded_by, total: m.total_rows, imported: m.imported_count, duplicates: m.duplicate_count, errors: m.error_count, isSample: m.is_sample, at: new Date(m.created_at).getTime() })))));
   app.get('/api/admin/notifications', admin, ah(async (req, res) => res.json(await svc.notifications({ date: dateOf(req.query.date), scope: scopeOf(req.query.scope), channel: req.query.channel, status: req.query.status, q: req.query.q }))));
+  app.post('/api/admin/notifications/read', admin, ah(async (req, res) => res.json(await svc.markRead({ ids: req.body.ids, all: !!req.body.all, scope: scopeOf(req.body.scope) }))));
   app.get('/api/admin/report', admin, ah(async (req, res) => res.json(await svc.report({ date: dateOf(req.query.date) === 'all' ? dateStr() : dateOf(req.query.date), scope: scopeOf(req.query.scope) }))));
   app.get('/api/admin/report.csv', admin, ah(async (req, res) => {
     const d = dateOf(req.query.date) === 'all' ? dateStr() : dateOf(req.query.date);

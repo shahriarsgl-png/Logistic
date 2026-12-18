@@ -1,9 +1,11 @@
 'use strict';
 const KEY = 'sr_admin_token';
-const S = { route: 'dashboard', data: null, scope: localStorage.getItem('sr_scope') || 'all', lastOk: 0, es: null, t: null, layer: null, layerId: null, sel: new Set(), f: { q: '', status: '', driver: '', delayed: false, all: true }, nf: { channel: '', status: '', q: '', all: true }, report: null, photos: {} };
+const S = { route: 'dashboard', data: null, scope: localStorage.getItem('sr_scope') || 'all', lastOk: 0, es: null, t: null, layer: null, layerId: null, sel: new Set(), f: { q: '', status: '', driver: '', delayed: false, all: true }, nf: { channel: '', status: '', q: '', all: true }, report: null, photos: {}, ff: { all: true }, sort: { k: '', dir: 1 }, unreadOnly: false };
 const api = makeApi(KEY, () => showLogin());
 const isFinal = p => p.status === 'delivered' || p.status === 'failed';
-const ROUTES = [['dashboard', 'Dashboard', 'grid'], ['parcels', 'Parcels', 'package'], ['drivers', 'Drivers', 'users'], ['import', 'Manifest Import', 'upload'], ['notifications', 'Notifications', 'bell'], ['reports', 'Daily Reports', 'chart']];
+const ROUTES = [['dashboard', 'Dashboard', 'grid'], ['parcels', 'Parcels', 'package'], ['failed', 'Failed Deliveries', 'alert'], ['drivers', 'Drivers', 'users'], ['import', 'Manifest Import', 'upload'], ['notifications', 'Notifications', 'bell'], ['reports', 'Daily Reports', 'chart']];
+$('#menu').append(icon('menu')); $('#menu').onclick = () => { const o = document.body.classList.toggle('navopen'); $('.side').style.top = document.querySelector('.appbar').getBoundingClientRect().bottom + 'px'; $('#menu').setAttribute('aria-expanded', o); };
+$('#main').addEventListener('click', () => document.body.classList.remove('navopen'));
 $('#refresh').append(icon('refresh')); $('#out').append(icon('logout')); $('#scope').value = S.scope;
 
 // ---------- auth ----------
@@ -20,11 +22,12 @@ $('#date').onchange = () => load();
 // ---------- data + live updates ----------
 async function load(manual) {
   try {
-    const all = S.route === 'parcels' && S.f.all; S.data = await api(`/api/admin/board?date=${all ? 'all' : $('#date').value}&scope=${S.scope}`); S.lastOk = Date.now();
+    const all = (S.route === 'parcels' && S.f.all) || (S.route === 'failed' && S.ff.all); S.data = await api(`/api/admin/board?date=${all ? 'all' : $('#date').value}&scope=${S.scope}`); S.lastOk = Date.now();
     if (!$('#date').value) $('#date').value = S.data.date; tick();
     // Only rebuild the screen when something visible changed, so a click is never lost to a needless re-render
-    const sig = JSON.stringify([S.data.parcels.map(p => [p.id, p.status, p.statusAt, p.driverId, p.delayed, p.attempt, p.hasProof]), S.data.drivers.map(d => [d.id, d.active, Math.floor((d.lastSeen || 0) / 60000)]), (S.data.activity[0] || {}).id, S.data.parcels.length]);
-    if (sig !== S.sig || manual) { S.sig = sig; drawNav(); VIEWS[S.route].update(); }
+    const sig = JSON.stringify([S.data.parcels.map(p => [p.id, p.status, p.statusAt, p.driverId, p.delayed, p.attempt, p.hasProof]), S.data.drivers.map(d => [d.id, d.active, Math.floor((d.lastSeen || 0) / 60000)]), (S.data.activity[0] || {}).id, S.data.parcels.length, S.data.unread]);
+    if (S.skel) { S.skel = false; VIEWS[S.route].mount(); }
+    if (sig !== S.sig || manual || S.skel === false && !S.sig) { S.sig = sig; drawNav(); VIEWS[S.route].update(); }
     refreshDrawer(); if (manual) toast('Refreshed', 'ok', 1400);
   } catch (e) { if (e.status !== 401) { tick(); if (manual) toast('Could not refresh: ' + e.message, 'err'); } }
 }
@@ -34,11 +37,11 @@ setInterval(tick, 1000); setInterval(() => { if (!$('#app').classList.contains('
 
 // ---------- navigation ----------
 function drawNav() {
-  const late = S.data ? S.data.parcels.filter(p => p.delayed).length : 0;
-  fill($('#nav'), ROUTES.map(([k, l, i]) => h('button', { class: S.route === k ? 'on' : '', onclick: () => { location.hash = '#/' + k; } }, icon(i, 19), l, k === 'parcels' && late ? h('span', { class: 'cnt', title: 'Delayed parcels' }, late) : null)));
+  const late = S.data ? S.data.parcels.filter(p => p.delayed).length : 0, failedN = S.data ? S.data.parcels.filter(p => p.status === 'failed').length : 0;
+  fill($('#nav'), ROUTES.map(([k, l, i]) => h('button', { class: S.route === k ? 'on' : '', onclick: () => { location.hash = '#/' + k; } }, icon(i, 19), l, k === 'parcels' && late ? h('span', { class: 'cnt', title: 'Delayed parcels' }, late) : null, k === 'failed' && failedN ? h('span', { class: 'cnt bad', title: 'Failed deliveries' }, failedN) : null, k === 'notifications' && S.data && S.data.unread ? h('span', { class: 'cnt', title: 'Unread notifications' }, S.data.unread > 99 ? '99+' : S.data.unread) : null)));
 }
 function route() {
-  const r = (location.hash.replace(/^#\//, '') || 'dashboard'); S.route = VIEWS[r] ? r : 'dashboard'; S.sig = null; drawNav(); VIEWS[S.route].mount(); if (S.data) VIEWS[S.route].update(); if (S.route === 'parcels' && S.f.all) load();
+  const r = (location.hash.replace(/^#\//, '') || 'dashboard'); S.route = VIEWS[r] ? r : 'dashboard'; S.sig = null; drawNav(); document.body.classList.remove('navopen'); S.skel = !S.data; if (S.skel) fill($('#main'), skeleton()); else VIEWS[S.route].mount(); if (S.data) VIEWS[S.route].update(); if ((S.route === 'parcels' && S.f.all) || (S.route === 'failed' && S.ff.all)) load();
 }
 window.addEventListener('hashchange', route);
 const head = (title, sub, ...right) => h('div', { class: 'pagehead' }, h('div', {}, h('h2', {}, title), h('p', {}, sub)), h('span', { class: 'sp' }), right);
@@ -125,6 +128,29 @@ async function loadHours() {
 
 // ---------- parcels ----------
 let pv = {};
+const prio = p => (p.priority === 'express' ? h('span', { class: 'badge express' }, icon('bolt', 12), 'Express') : h('span', { class: 'muted small' }, 'Standard'));
+function skeleton() { return h('div', { class: 'skel-wrap', 'aria-busy': 'true', 'aria-label': 'Loading' }, h('div', { class: 'skel sk-title' }), h('div', { class: 'kpis' }, [1, 2, 3, 4, 5, 6].map(() => h('div', { class: 'skel sk-kpi' }))), h('div', { class: 'skel sk-block' }), h('div', { class: 'skel sk-block' })); }
+let fv = {};
+const failedView = {
+  mount() {
+    fv = {}; fv.all = h('input', { type: 'checkbox', onchange: e => { S.ff.all = e.target.checked; load(); } }); fv.all.checked = S.ff.all;
+    fv.kpis = h('div', { class: 'kpis' }); fv.why = h('div'); fv.table = h('div', { class: 'tablewrap' });
+    fill($('#main'), head('Failed deliveries', 'Missed deliveries that need follow-up. Open a parcel to see its full attempt history, notes and proof.', h('label', { class: 'chk' }, fv.all, 'All dates')), fv.kpis,
+      h('div', { class: 'grid2 mt' }, card('Why deliveries failed', 'alert', fv.why), card('Follow-up', 'rot', h('p', { class: 'muted' }, 'Retry sends the parcel back to the same driver (or pick another driver in the parcel drawer). The customer gets a new notification once, for the new attempt.'))), h('div', { class: 'mt' }), fv.table);
+  },
+  update() {
+    const P = S.data.parcels, F = P.filter(p => p.status === 'failed'), inRe = P.filter(p => p.attempt > 1 && !isFinal(p)), rec = P.filter(p => p.attempt > 1 && p.status === 'delivered'), del = P.filter(p => p.status === 'delivered').length;
+    fill(fv.kpis, [['failed', 'Failed now', F.length, 'alert'], ['out_for_delivery', 'Re-delivery in progress', inRe.length, 'rot'], ['delivered', 'Recovered after retry', rec.length, 'check'], ['total', 'Failure rate', del + F.length ? Math.round(F.length * 100 / (del + F.length)) + '%' : '-', 'chart']].map(([cl, l, v, i]) => h('div', { class: 'kpi ' + cl, style: cl === 'failed' ? '--c:var(--failed);--cb:var(--failed-bg)' : cl === 'delivered' ? '--c:var(--delivered);--cb:var(--delivered-bg)' : cl === 'out_for_delivery' ? '--c:var(--out_for_delivery);--cb:var(--out_for_delivery-bg)' : '' }, h('span', { class: 'ki' }, icon(i, 22)), h('span', {}, h('b', {}, v), h('span', { class: 'l' }, l)))));
+    const rs = {}; F.forEach(p => { const k = p.failureReason || 'No reason recorded'; rs[k] = (rs[k] || 0) + 1; }); const mx = Math.max(1, ...Object.values(rs));
+    fill(fv.why, Object.keys(rs).length ? Object.entries(rs).sort((a, b) => b[1] - a[1]).map(([k, n]) => h('div', { class: 'dbar', style: 'grid-template-columns:150px 1fr 28px' }, h('span', { class: 'dn' }, k), h('div', { class: 'dt' }, h('i', { style: `width:${n * 100 / mx}%;background:var(--failed)` })), h('b', {}, n))) : h('p', { class: 'muted' }, 'No failed deliveries. Nice work.'));
+    const retry = async p => { try { await api(`/api/admin/parcels/${p.id}/retry`, { method: 'POST', body: { driverId: p.driverId } }); toast('Retry scheduled', 'ok'); load(); } catch (e) { toast(e.message, 'err'); } };
+    fill(fv.table, F.length ? h('table', {}, h('thead', {}, h('tr', {}, ['Tracking number', 'Recipient', 'Reason', 'Driver note', 'Attempt', 'Driver', 'Failed at', 'Proof', ''].map(x => h('th', {}, x)))),
+      h('tbody', {}, F.map(p => h('tr', { class: 'click failrow', onclick: () => openParcel(p.id) }, h('td', {}, h('b', { class: 'mono' }, p.trackingNumber), sampleTag(p), h('span', { class: 'meta' }, p.shop)),
+        h('td', {}, p.recipient, p.phone ? h('a', { class: 'meta', href: 'tel:' + p.phone, onclick: e => e.stopPropagation() }, p.phone) : null), h('td', {}, h('span', { class: 'badge failed' }, p.failureReason || 'Not recorded')), h('td', { style: 'max-width:240px;white-space:normal' }, p.note || h('span', { class: 'muted' }, '-')),
+        h('td', {}, 'Attempt ' + p.attempt), h('td', {}, p.driverName || '-'), h('td', {}, dt(p.statusAt)), h('td', {}, p.hasProof ? h('span', { class: 'badge delivered' }, 'Photo saved') : h('span', { class: 'muted small' }, 'No photo')),
+        h('td', { onclick: e => e.stopPropagation() }, h('button', { class: 'btn sm', onclick: () => retry(p) }, icon('rot', 14), 'Retry')))))) : empty('check', 'No failed deliveries', 'Failed parcels appear here with the reason, notes and proof photo.'));
+  }
+};
 const parcelsView = {
   mount() {
     const f = S.f; pv = {};
@@ -146,14 +172,15 @@ const parcelsView = {
       if (f.driver === 'none' ? p.driverId : f.driver && String(p.driverId) !== f.driver) return false; if (f.delayed && !p.delayed) return false;
       return !q || [p.trackingNumber, p.recipient, p.shop, p.address, p.phone, p.driverName, p.orderRef].some(v => (v || '').toLowerCase().includes(q));
     });
+    if (S.sort.k) { const K = { tracking: p => p.trackingNumber, recipient: p => p.recipient.toLowerCase(), shop: p => p.shop.toLowerCase(), driver: p => (p.driverName || '~').toLowerCase(), status: p => p.status, priority: p => (p.priority === 'express' ? 0 : 1), due: p => p.due || '99:99', created: p => p.createdAt || 0, updated: p => p.statusAt || 0 }[S.sort.k]; vis.sort((a, b) => (K(a) > K(b) ? 1 : K(a) < K(b) ? -1 : 0) * S.sort.dir); }
     for (const id of [...S.sel]) if (!P.some(p => p.id === id && !(p.status === 'delivered'))) S.sel.delete(id);
     const all = vis.length && vis.every(p => S.sel.has(p.id));
-    fill(pv.table, vis.length ? h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, h('input', { type: 'checkbox', checked: all, 'aria-label': 'Select all', onchange: e => { vis.forEach(p => e.target.checked ? S.sel.add(p.id) : S.sel.delete(p.id)); parcelsView.update(); } })), ['Tracking number', 'Recipient', 'Shop', 'Driver', 'Status', 'Due', 'Updated'].map(x => h('th', {}, x)))),
+    fill(pv.table, vis.length ? h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, h('input', { type: 'checkbox', checked: all, 'aria-label': 'Select all', onchange: e => { vis.forEach(p => e.target.checked ? S.sel.add(p.id) : S.sel.delete(p.id)); parcelsView.update(); } })), [['Tracking number', 'tracking'], ['Recipient', 'recipient'], ['Shop', 'shop'], ['Driver', 'driver'], ['Status', 'status'], ['Priority', 'priority'], ['Due', 'due'], ['Created', 'created'], ['Updated', 'updated']].map(([x, k]) => h('th', { class: 'sortable' + (S.sort.k === k ? ' on' : ''), 'aria-sort': S.sort.k === k ? (S.sort.dir > 0 ? 'ascending' : 'descending') : 'none', onclick: () => { S.sort = { k, dir: S.sort.k === k ? -S.sort.dir : 1 }; parcelsView.update(); } }, x, S.sort.k === k ? (S.sort.dir > 0 ? ' ▲' : ' ▼') : '')))),
       h('tbody', {}, vis.map(p => h('tr', { class: 'click', onclick: () => openParcel(p.id) },
         h('td', { onclick: e => e.stopPropagation() }, h('input', { type: 'checkbox', checked: S.sel.has(p.id), disabled: p.status === 'delivered', 'aria-label': 'Select ' + p.trackingNumber, onchange: e => { e.target.checked ? S.sel.add(p.id) : S.sel.delete(p.id); drawBulk(); } })),
         h('td', {}, h('b', { class: 'mono' }, p.trackingNumber), sampleTag(p), h('span', { class: 'meta' }, p.orderRef || '')), h('td', {}, p.recipient, h('span', { class: 'meta' }, p.address)), h('td', {}, p.shop),
         h('td', {}, p.driverName || h('span', { class: 'muted' }, 'Unassigned')), h('td', {}, badge(p.status), p.attempt > 1 ? h('span', { class: 'tag', style: 'background:var(--warn-bg);color:var(--warn)' }, 'ATTEMPT ' + p.attempt) : null, p.delayed ? h('span', { class: 'badge delay', style: 'margin-left:6px' }, 'Delayed') : null),
-        h('td', {}, p.due || '-'), h('td', {}, p.statusAt ? dt(p.statusAt) : '-'))))) : empty('search', P.length ? 'No parcels match these filters' : 'No parcels for this date', P.length ? 'Try clearing the search or filters.' : 'Import a manifest to create parcels.'));
+        h('td', {}, prio(p)), h('td', {}, p.due || '-'), h('td', {}, p.createdAt ? dt(p.createdAt) : '-'), h('td', {}, p.statusAt ? dt(p.statusAt) : '-'))))) : empty('search', P.length ? 'No parcels match these filters' : 'No parcels for this date', P.length ? 'Try clearing the search or filters.' : 'Import a manifest to create parcels.'));
     drawBulk();
   }
 };
@@ -177,7 +204,7 @@ async function renderDrawer(first) {
   const evLabel = e => (!e.applied ? 'Ignored: ' + (LABEL[e.status] || e.kind) : e.kind === 'note' ? 'Driver note' : e.kind === 'import' ? 'Manifest Imported' : e.kind === 'assign' ? 'Assigned to Driver' : e.kind === 'retry' ? `Retry scheduled (attempt ${e.attempt})` : LABEL[e.status]);
   const imgs = d.proofs.map(pr => { const im = h('img', { class: 'proof', alt: 'Proof of delivery photo' }), k = pr.id; (S.photos[k] ? Promise.resolve(S.photos[k]) : fetch('/api/admin/proofs/' + k, { headers: { Authorization: 'Bearer ' + localStorage.getItem(KEY) } }).then(r => r.blob()).then(b => (S.photos[k] = URL.createObjectURL(b)))).then(u => { im.src = u; im.onclick = () => window.open(u, '_blank'); }).catch(() => im.remove()); return im; });
   fill(panel, h('div', { class: 'panel-h' }, h('div', { style: 'flex:1;min-width:0' }, h('h2', { class: 'mono' }, p.trackingNumber, sampleTag(p)), h('div', { class: 'muted' }, p.recipient + ' · ' + p.shop)), h('button', { class: 'iconbtn dark', 'aria-label': 'Close', onclick: () => S.layer.close() }, icon('x'))),
-    h('div', { class: 'row' }, badge(p.status), p.attempt > 1 ? h('span', { class: 'badge delay' }, 'Attempt ' + p.attempt) : null, p.delayed ? h('span', { class: 'badge delay' }, 'Delayed') : null, h('span', { class: 'muted small' }, 'since ' + dt(p.statusAt))),
+    h('div', { class: 'row' }, badge(p.status), p.priority === 'express' ? prio(p) : null, p.attempt > 1 ? h('span', { class: 'badge delay' }, 'Attempt ' + p.attempt) : null, p.delayed ? h('span', { class: 'badge delay' }, 'Delayed') : null, h('span', { class: 'muted small' }, 'since ' + dt(p.statusAt))),
     h('div', { class: 'row mt' }, h('button', { class: 'btn ghost sm', onclick: () => copyText(link) }, icon('copy', 15), 'Copy tracking link'), h('a', { class: 'btn ghost sm', href: link, target: '_blank', rel: 'noopener' }, icon('ext', 15), 'Open customer page'), h('button', { class: 'btn ghost sm', onclick: () => copyText(p.trackingNumber) }, 'Copy number')),
     p.status === 'delivered' ? null : [h('h4', {}, p.status === 'imported' ? 'Assign to a driver' : p.status === 'failed' ? 'Retry or reassign' : 'Reassign driver'), h('div', { class: 'linkrow' }, sel,
       p.status === 'failed' ? h('button', { class: 'btn', onclick: () => act('retry', 'Retry scheduled') }, icon('rot', 16), 'Retry delivery') : h('button', { class: 'btn', onclick: () => act('assign', 'Driver assigned') }, p.status === 'imported' ? 'Assign' : 'Reassign'))],
@@ -257,16 +284,17 @@ const notifView = {
   mount() {
     const f = S.nf; nv = {}; nv.q = h('input', { type: 'search', placeholder: 'Search tracking number or recipient…', value: f.q, oninput: e => { f.q = e.target.value; clearTimeout(nv.t); nv.t = setTimeout(notifView.update, 250); } });
     nv.ch = h('select', { onchange: e => { f.channel = e.target.value; notifView.update(); } }, [['', 'SMS and email'], ['sms', 'SMS only'], ['email', 'Email only']].map(([v, l]) => h('option', { value: v }, l))); nv.st = h('select', { onchange: e => { f.status = e.target.value; notifView.update(); } }, [['', 'Any delivery status'], ['sent', 'Sent'], ['failed', 'Failed'], ['queued', 'Queued']].map(([v, l]) => h('option', { value: v }, l)));
+    nv.unread = h('input', { type: 'checkbox', onchange: e => { S.unreadOnly = e.target.checked; notifView.update(); } }); nv.unread.checked = S.unreadOnly; nv.markAll = h('button', { class: 'btn ghost', onclick: async () => { try { await api('/api/admin/notifications/read', { method: 'POST', body: { all: true, scope: S.scope } }); toast('All marked as read', 'ok'); load(true); } catch (e) { toast(e.message, 'err'); } } }, icon('check', 16), 'Mark all read');
     nv.dt = h('select', { onchange: e => { f.all = e.target.value === 'all'; notifView.update(); } }, [['all', 'All dates'], ['day', 'Selected date only']].map(([v, l]) => h('option', { value: v }, l))); nv.dt.value = f.all ? 'all' : 'day';
     nv.ch.value = f.channel; nv.st.value = f.status; nv.sum = h('div', { class: 'kpis' }); nv.list = h('div', { class: 'tablewrap' });
-    fill($('#main'), head('Notification history', 'Simulated SMS and email sent to customers. Each event notifies each recipient exactly once.'), nv.sum, h('div', { class: 'toolbar' }, h('div', { class: 'searchbox' }, icon('search', 17), nv.q), nv.dt, nv.ch, nv.st), nv.list);
+    fill($('#main'), head('Notification history', 'Simulated SMS and email sent to customers. Each event notifies each recipient exactly once.'), nv.sum, h('div', { class: 'toolbar' }, h('div', { class: 'searchbox' }, icon('search', 17), nv.q), nv.dt, nv.ch, nv.st, h('label', { class: 'chk' }, nv.unread, 'Unread only'), nv.markAll), nv.list);
   },
   async update() {
     const f = S.nf; let rows; try { rows = await api(`/api/admin/notifications?date=${f.all ? 'all' : $('#date').value}&scope=${S.scope}&channel=${f.channel}&status=${f.status}&q=${encodeURIComponent(f.q)}`); } catch { return; }
-    const c = s => rows.filter(n => n.status === s).length;
+    const allRows = rows; rows = S.unreadOnly ? rows.filter(n => !n.read) : rows; nv.rows = rows; const c = s => rows.filter(n => n.status === s).length;
     fill(nv.sum, [['total', 'Messages', rows.length, 'msg'], ['delivered', 'Sent', c('sent'), 'check'], ['failed', 'Failed', c('failed'), 'alert'], ['assigned', 'SMS', rows.filter(n => n.channel === 'sms').length, 'phone'], ['picked_up', 'Email', rows.filter(n => n.channel === 'email').length, 'mail']].map(([cl, l, v, i]) => h('div', { class: 'kpi ' + cl }, h('span', { class: 'ki' }, icon(i, 22)), h('span', {}, h('b', {}, v), h('span', { class: 'l' }, l)))));
-    fill(nv.list, rows.length ? h('table', {}, h('thead', {}, h('tr', {}, ['Time', 'Channel', 'Recipient', 'Parcel', 'Event', 'Message', 'Delivery'].map(x => h('th', {}, x)))), h('tbody', {}, rows.map(n => h('tr', { class: 'click', onclick: () => openParcel(n.parcelId) },
-      h('td', {}, dt(n.createdAt)), h('td', {}, h('span', { class: 'row', style: 'gap:6px;flex-wrap:nowrap' }, icon(n.channel === 'sms' ? 'msg' : 'mail', 16), n.channel.toUpperCase())), h('td', {}, n.recipient), h('td', {}, h('b', { class: 'mono' }, n.trackingNumber), h('span', { class: 'meta' }, n.recipientName)),
+    fill(nv.list, rows.length ? h('table', {}, h('thead', {}, h('tr', {}, ['', 'Time', 'Channel', 'Recipient', 'Parcel', 'Event', 'Message', 'Delivery'].map(x => h('th', {}, x)))), h('tbody', {}, rows.map(n => h('tr', { class: 'click' + (n.read ? '' : ' unread'), onclick: () => { if (!n.read) { n.read = true; api('/api/admin/notifications/read', { method: 'POST', body: { ids: [n.id] } }).then(() => load(true)).catch(() => {}); } openParcel(n.parcelId); } },
+      h('td', { style: 'width:14px' }, n.read ? null : h('span', { class: 'udot', title: 'Unread' })), h('td', {}, dt(n.createdAt)), h('td', {}, h('span', { class: 'row', style: 'gap:6px;flex-wrap:nowrap' }, icon(n.channel === 'sms' ? 'msg' : 'mail', 16), n.channel.toUpperCase())), h('td', {}, n.recipient), h('td', {}, h('b', { class: 'mono' }, n.trackingNumber), h('span', { class: 'meta' }, n.recipientName)),
       h('td', {}, badge(n.trigger)), h('td', { style: 'max-width:340px' }, n.subject ? h('b', {}, n.subject) : null, h('span', { class: 'meta', style: 'white-space:normal' }, linkify(n.body))), h('td', {}, h('span', { class: 'badge ' + n.status }, n.status === 'sent' ? 'Sent ' + hm(n.sentAt) : n.status), n.failure ? h('span', { class: 'meta', style: 'color:var(--failed)' }, n.failure) : null))))) : empty('bell', 'No notifications match', 'Messages appear here when parcels are imported or change status.'));
   }
 };
@@ -293,6 +321,6 @@ const reportsView = {
   }
 };
 
-const VIEWS = { dashboard: dash, parcels: parcelsView, drivers: driversView, import: importView, notifications: notifView, reports: reportsView };
+const VIEWS = { dashboard: dash, parcels: parcelsView, drivers: driversView, import: importView, notifications: notifView, reports: reportsView, failed: failedView };
 function start() { $('#login').classList.add('hide'); $('#app').classList.remove('hide'); route(); load(); connect(); }
 localStorage.getItem(KEY) ? start() : showLogin();

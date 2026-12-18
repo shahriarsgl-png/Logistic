@@ -1,5 +1,12 @@
 'use strict';
-$('#i0').replaceWith(icon('search', 18)); $('#i1').replaceWith(icon('grid', 24)); $('#i2').replaceWith(icon('truck', 24));
+$('#i0').replaceWith(icon('search', 20)); $('#i1').replaceWith(icon('grid', 24)); $('#i2').replaceWith(icon('truck', 24));
+[['t0', 'check'], ['t1', 'bell'], ['t2', 'package'], ['c0', 'check'], ['c1', 'grid'], ['c2', 'phone']].forEach(([id, ic]) => { const e = document.getElementById(id); if (e) e.replaceWith(icon(ic, 18)); });
+[['s0', 'truck'], ['s1', 'bolt'], ['s2', 'upload'], ['b0', 'shield'], ['b1', 'bell'], ['b2', 'check']].forEach(([id, ic]) => { const e = document.getElementById(id); if (e) e.replaceWith(icon(ic, 24)); });
+// Real, non-personal numbers from the database (counts only)
+fetch('/api/public-stats').then(r => r.json()).then(t => {
+  const items = [[t.total, 'Parcels handled'], [t.delivered, 'Delivered'], [t.successRate == null ? '-' : t.successRate + '%', 'Delivery success rate'], [t.shops, 'Partner shops']];
+  fill($('#stats'), items.map(([v, l]) => h('div', { class: 'stat' }, h('b', {}, v), h('span', {}, l))));
+}).catch(() => { $('.statsbar').classList.add('hide'); });
 $('#f').onsubmit = async e => {
   e.preventDefault(); const b = $('#go'); b.disabled = true; $('#err').textContent = '';
   try {
