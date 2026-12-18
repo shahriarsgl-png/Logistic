@@ -24,13 +24,3 @@ loadHotlines().then(t => {
 });
 
 fetch('/api/rates/meta').then(r => r.json()).then(m => { const a = document.getElementById('n-cty'), b = document.getElementById('n-svc'); if (a) a.textContent = m.countries.length; if (b) b.textContent = m.services.length; }).catch(() => {});
-
-// Tabs: Rate / Track / Ship
-(function () {
-  const tabs = [...document.querySelectorAll('.tabs [role=tab]')];
-  const show = name => { tabs.forEach(t => { const on = t.dataset.tab === name; t.setAttribute('aria-selected', on); t.tabIndex = on ? 0 : -1; document.getElementById('pn-' + t.dataset.tab).classList.toggle('hide', !on); }); };
-  tabs.forEach((t, i) => { t.onclick = () => show(t.dataset.tab); t.onkeydown = e => { if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { const n = tabs[(i + (e.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length]; n.focus(); show(n.dataset.tab); } }; });
-  const fromHash = () => { const k = location.hash.replace('#', ''); if (k === 'track' || k === 'rate' || k === 'ship') show(k); };
-  fromHash(); window.addEventListener('hashchange', fromHash);
-  if (!location.hash) show('track');
-})();
