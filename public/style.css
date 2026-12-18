@@ -430,3 +430,4 @@ body.home .roles{max-width:1180px;margin:0 auto;padding:30px 20px 0}
 .check{display:flex;gap:10px;align-items:flex-start;line-height:1.45;cursor:pointer}.check input{margin-top:4px;flex:none;width:18px;height:18px}
 .wiz-nav+*{margin-top:0}.ship-card .ptype{border:0;border-radius:0;overflow:visible}
 .pkg-h .btn.sm{margin-left:auto}
+.req{color:#D93025;font-weight:800}
