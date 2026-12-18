@@ -3,7 +3,7 @@ const KEY = 'sr_admin_token';
 const S = { route: 'dashboard', data: null, scope: localStorage.getItem('sr_scope') || 'all', lastOk: 0, es: null, t: null, layer: null, layerId: null, sel: new Set(), f: { q: '', status: '', driver: '', delayed: false, all: true }, nf: { channel: '', status: '', q: '', all: true }, report: null, photos: {}, ff: { all: true }, sort: { k: '', dir: 1 }, unreadOnly: false };
 const api = makeApi(KEY, () => showLogin());
 const isFinal = p => p.status === 'delivered' || p.status === 'failed';
-const ROUTES = [['dashboard', 'Dashboard', 'grid'], ['parcels', 'Parcels', 'package'], ['failed', 'Failed Deliveries', 'alert'], ['drivers', 'Drivers', 'users'], ['import', 'Manifest Import', 'upload'], ['notifications', 'Notifications', 'bell'], ['reports', 'Daily Reports', 'chart']];
+const ROUTES = [['dashboard', 'Dashboard', 'grid'], ['parcels', 'Parcels', 'package'], ['failed', 'Failed Deliveries', 'alert'], ['drivers', 'Drivers', 'users'], ['import', 'Manifest Import', 'upload'], ['notifications', 'Notifications', 'bell'], ['rates', 'Rates & Services', 'tag'], ['reports', 'Daily Reports', 'chart']];
 $('#menu').append(icon('menu')); $('#menu').onclick = () => { const o = document.body.classList.toggle('navopen'); $('.side').style.top = document.querySelector('.appbar').getBoundingClientRect().bottom + 'px'; $('#menu').setAttribute('aria-expanded', o); };
 $('#main').addEventListener('click', () => document.body.classList.remove('navopen'));
 $('#refresh').append(icon('refresh')); $('#out').append(icon('logout')); $('#scope').value = S.scope;
@@ -299,6 +299,35 @@ const notifView = {
   }
 };
 
+// ---------- rate management ----------
+let rm = {};
+const ratesView = {
+  mount() { rm = {}; rm.box = h('div'); fill($('#main'), head('Rates & services', 'Control what the public shipping calculator charges. Changes apply immediately and are written to the audit log.'), rm.box); ratesView.load(); },
+  update() { /* data is loaded from its own endpoint */ },
+  async load() { try { rm.cfg = await api('/api/admin/rates/config'); ratesView.draw(); } catch (e) { fill(rm.box, h('div', { class: 'notice bad' }, e.message)); } },
+  draw() {
+    const C = rm.cfg, S = C.settings, num = (v, o = {}) => h('input', { type: 'number', step: o.step || '0.01', min: o.min ?? 0, value: v, ...o.attrs });
+    const save = async (fn, okMsg) => { try { await fn(); toast(okMsg, 'ok'); await ratesView.load(); } catch (e) { toast(e.message, 'err'); } };
+    const fields = [['dim_divisor', 'Dimensional divisor', '1'], ['fuel_pct', 'Fuel surcharge %', '0.1'], ['remote_fee', 'Remote area fee', '0.01'], ['pickup_fee', 'Doorstep pickup fee', '0.01'], ['customs_fee', 'Customs handling fee', '0.01'], ['round_step', 'Weight rounding (kg)', '0.1']];
+    const sin = {}; fields.forEach(([k, , st]) => { sin[k] = num(S[k], { step: st }); }); sin.currency = h('input', { value: S.currency, maxlength: 3 }); sin.home = h('input', { value: S.home_country, maxlength: 2 }); sin.pref = h('input', { value: S.remote_prefixes, placeholder: 'e.g. 63' });
+    const settings = card('Calculation settings', 'tag', h('div', { class: 'setgrid' }, fields.map(([k, l]) => h('div', {}, h('label', { class: 'lbl' }, l), sin[k])), h('div', {}, h('label', { class: 'lbl' }, 'Currency (ISO)'), sin.currency), h('div', {}, h('label', { class: 'lbl' }, 'Home country (ISO)'), sin.home), h('div', {}, h('label', { class: 'lbl' }, 'Domestic remote postal prefixes'), sin.pref)),
+      h('div', { class: 'row mt' }, h('button', { class: 'btn', onclick: () => save(() => api('/api/admin/rates/settings', { method: 'PUT', body: { ...Object.fromEntries(fields.map(([k]) => [k, sin[k].value])), currency: sin.currency.value, home_country: sin.home.value, remote_prefixes: sin.pref.value } }), 'Settings saved') }, 'Save settings'), h('span', { class: 'muted small' }, 'Volumetric weight = length × width × height ÷ divisor.')));
+    const svcCards = C.services.map(sv => {
+      const rows = C.rates.filter(r => r.service_code === sv.code).sort((a, b) => a.zone - b.zone), name = h('input', { value: sv.name }), act = h('input', { type: 'checkbox', checked: sv.active }), pu = h('input', { type: 'checkbox', checked: sv.pickup_available }), vol = h('input', { type: 'checkbox', checked: sv.use_volumetric }), mx = num(sv.max_kg_per_pkg, { step: '0.5' }), mp = num(sv.min_packages, { step: '1', min: 1 });
+      const ri = rows.map(r => ({ zone: r.zone, base: num(r.base_fee), kg: num(r.per_kg), min: num(r.min_charge), t1: num(r.transit_min, { step: '1' }), t2: num(r.transit_max, { step: '1' }) }));
+      return h('div', { class: 'svc-block' }, h('h4', {}, name, h('span', { class: 'badge ' + (sv.active ? 'delivered' : 'imported') }, sv.active ? 'Active' : 'Hidden'), h('span', { class: 'muted small' }, sv.code + ' · ' + sv.scope)),
+        h('div', { class: 'row' }, h('label', { class: 'chk' }, act, 'Active'), h('label', { class: 'chk' }, pu, 'Pickup available'), h('label', { class: 'chk' }, vol, 'Use volumetric weight'), h('label', { class: 'chk' }, 'Max kg/package', mx), h('label', { class: 'chk' }, 'Min packages', mp)),
+        h('div', { class: 'tablewrap mt' }, h('table', { class: 'rate-tbl' }, h('thead', {}, h('tr', {}, ['Zone', 'Base fee', 'Per kg', 'Min charge', 'Transit min (days)', 'Transit max (days)'].map(x => h('th', {}, x)))), h('tbody', {}, ri.map(x => h('tr', {}, h('td', {}, x.zone === 0 ? 'Domestic' : 'Zone ' + x.zone), h('td', {}, x.base), h('td', {}, x.kg), h('td', {}, x.min), h('td', {}, x.t1), h('td', {}, x.t2)))))),
+        h('div', { class: 'row mt' }, h('button', { class: 'btn', onclick: () => save(() => api('/api/admin/rates/services/' + sv.code, { method: 'PUT', body: { name: name.value, active: act.checked, pickupAvailable: pu.checked, useVolumetric: vol.checked, maxKg: mx.value, minPackages: mp.value, rates: ri.map(x => ({ zone: x.zone, baseFee: x.base.value, perKg: x.kg.value, minCharge: x.min.value, transitMin: x.t1.value, transitMax: x.t2.value })) } }), sv.name + ' saved') }, 'Save ' + sv.name)));
+    });
+    const cr = C.countries.map(c => { const zs = h('select', {}, [1, 2, 3, 4, 5, 6, 7, 8, 9].map(z => h('option', { value: z }, 'Zone ' + z))); zs.value = c.zone; const sup = h('input', { type: 'checkbox', checked: c.supported }), rem = h('input', { type: 'checkbox', checked: c.remote });
+      return h('tr', {}, h('td', {}, h('b', {}, c.name), h('span', { class: 'meta' }, c.code)), h('td', {}, zs), h('td', {}, sup), h('td', {}, rem), h('td', {}, h('button', { class: 'btn ghost sm', onclick: () => save(() => api('/api/admin/rates/countries/' + c.code, { method: 'PUT', body: { zone: zs.value, supported: sup.checked, remote: rem.checked } }), c.name + ' saved') }, 'Save'))); });
+    const logs = C.audit.length ? h('div', { class: 'tablewrap' }, h('table', {}, h('thead', {}, h('tr', {}, ['When', 'Who', 'Action', 'Item'].map(x => h('th', {}, x)))), h('tbody', {}, C.audit.map(a => h('tr', {}, h('td', {}, dt(new Date(a.created_at).getTime())), h('td', {}, a.actor), h('td', {}, a.action), h('td', {}, a.entity || '-')))))) : h('p', { class: 'muted' }, 'No changes yet.');
+    fill(rm.box, h('div', { class: 'warnbox' }, h('b', {}, 'Placeholder prices. '), 'The seeded rates are demonstration values, not real carrier prices. Replace them with your contract rates. The public calculator labels every price as an indicative estimate.'), settings, h('div', { class: 'mt' }),
+      card('Services and zone rates', 'package', ...svcCards), h('div', { class: 'mt' }), card('Countries and zones', 'pin', h('p', { class: 'muted small' }, 'Zones are relative to the home country. Untick Supported to stop shipping to a country.'), h('div', { class: 'tablewrap' }, h('table', { class: 'rate-tbl' }, h('thead', {}, h('tr', {}, ['Country', 'Zone', 'Supported', 'Remote area', ''].map(x => h('th', {}, x)))), h('tbody', {}, cr)))), h('div', { class: 'mt' }), card('Audit log', 'list', logs));
+  }
+};
+
 // ---------- reports ----------
 let rv = {};
 const reportsView = {
@@ -321,6 +350,6 @@ const reportsView = {
   }
 };
 
-const VIEWS = { dashboard: dash, parcels: parcelsView, drivers: driversView, import: importView, notifications: notifView, reports: reportsView, failed: failedView };
+const VIEWS = { dashboard: dash, parcels: parcelsView, drivers: driversView, import: importView, notifications: notifView, reports: reportsView, failed: failedView, rates: ratesView };
 function start() { $('#login').classList.add('hide'); $('#app').classList.remove('hide'); route(); load(); connect(); }
 localStorage.getItem(KEY) ? start() : showLogin();

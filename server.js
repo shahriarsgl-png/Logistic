@@ -6,6 +6,7 @@ const db = require('./lib/db');
 const svc = require('./lib/service');
 const seed = require('./lib/seed');
 const auth = require('./lib/auth');
+const rates = require('./lib/rates');
 const { STATUSES, LABEL, FAIL_REASONS } = require('./lib/status');
 const { dateStr } = require('./lib/time');
 
@@ -75,7 +76,12 @@ function createApp() {
     if (!lookupLimit(req.ip)) return res.status(429).json({ error: 'Too many attempts. Please try again in a few minutes.' });
     res.json({ token: await svc.lookup((req.body || {}).tracking, (req.body || {}).phone4) });
   }));
+  // Lists real photos dropped into public/img/photos so the pages only request files that exist (no 404s).
+  app.get('/api/photos', (req, res) => { let list = []; try { list = require('fs').readdirSync(path.join(__dirname, 'public', 'img', 'photos')).filter(f => /\.(jpe?g|webp|png)$/i.test(f)); } catch { /* folder missing */ } res.set('Cache-Control', 'public, max-age=300').json(list); });
   app.get('/api/public-stats', ah(async (req, res) => res.json(await svc.publicStats())));
+  const quoteLimit = auth.limiter(60, 10 * 60 * 1000);
+  app.get('/api/rates/meta', ah(async (req, res) => res.json(await rates.publicMeta())));
+  app.post('/api/rates/quote', ah(async (req, res) => { if (!quoteLimit(req.ip)) return res.status(429).json({ error: 'Too many rate requests. Please wait a few minutes.' }); res.json(await rates.quote(req.body, dateStr())); }));
   app.get('/api/demo-links', ah(async (req, res) => {
     const r = await db.query(`SELECT tracking_number, right(regexp_replace(recipient_phone,'\\D','','g'),4) AS p4 FROM parcels WHERE is_sample AND recipient_phone IS NOT NULL ORDER BY id LIMIT 4`);
     res.json(r.rows.map(x => ({ tracking: x.tracking_number, phone4: x.p4 })));
@@ -109,6 +115,10 @@ function createApp() {
     .map(m => ({ id: m.id, filename: m.filename, shop: m.shop, by: m.uploaded_by, total: m.total_rows, imported: m.imported_count, duplicates: m.duplicate_count, errors: m.error_count, isSample: m.is_sample, at: new Date(m.created_at).getTime() })))));
   app.get('/api/admin/notifications', admin, ah(async (req, res) => res.json(await svc.notifications({ date: dateOf(req.query.date), scope: scopeOf(req.query.scope), channel: req.query.channel, status: req.query.status, q: req.query.q }))));
   app.post('/api/admin/notifications/read', admin, ah(async (req, res) => res.json(await svc.markRead({ ids: req.body.ids, all: !!req.body.all, scope: scopeOf(req.body.scope) }))));
+  app.get('/api/admin/rates/config', admin, ah(async (req, res) => res.json(await rates.adminConfig())));
+  app.put('/api/admin/rates/settings', admin, ah(async (req, res) => res.json(await rates.saveSettings(actor(req), req.body))));
+  app.put('/api/admin/rates/services/:code', admin, ah(async (req, res) => res.json(await rates.saveService(actor(req), String(req.params.code).slice(0, 30), req.body))));
+  app.put('/api/admin/rates/countries/:code', admin, ah(async (req, res) => res.json(await rates.saveCountry(actor(req), String(req.params.code).toUpperCase().slice(0, 2), req.body))));
   app.get('/api/admin/report', admin, ah(async (req, res) => res.json(await svc.report({ date: dateOf(req.query.date) === 'all' ? dateStr() : dateOf(req.query.date), scope: scopeOf(req.query.scope) }))));
   app.get('/api/admin/report.csv', admin, ah(async (req, res) => {
     const d = dateOf(req.query.date) === 'all' ? dateStr() : dateOf(req.query.date);
@@ -131,6 +141,7 @@ function createApp() {
   const page = f => (req, res) => res.sendFile(path.join(__dirname, 'public', f));
   app.get(['/dispatcher', '/admin'], page('admin.html'));
   app.get('/t/:token', page('parcel.html'));
+  for (const f of ['rates', 'services', 'domestic', 'international', 'business']) app.get('/' + f, page(f + '.html'));
   app.use(express.static(path.join(__dirname, 'public'), { extensions: ['html'], maxAge: '5m' }));
   app.use('/api', (req, res) => res.status(404).json({ error: 'Not found' }));
   app.use((req, res) => res.status(404).sendFile(path.join(__dirname, 'public', '404.html')));
