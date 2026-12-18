@@ -4,8 +4,8 @@
 <label class="lbl" for="un">Username</label><input id="un" value="admin" autocomplete="username" required><label class="lbl" for="pw">Password</label><input id="pw" type="password" autocomplete="current-password" required>
 <button class="btn lg block mt" id="go" type="submit">Sign in</button><p class="err" id="lerr" role="alert"></p><p class="small muted" style="text-align:center"><a href="/">Back to parcel tracking</a></p></form></div>
 <div id="app" class="hide">
-<header class="appbar"><button class="iconbtn menubtn" id="menu" aria-label="Open menu" aria-expanded="false"></button><span data-brand="Dispatcher"></span><span class="sp"></span><span class="chip" id="live">Connecting…</span>
+<header class="appbar"><button class="iconbtn menubtn" id="menu" aria-label="Open menu" aria-expanded="false"></button><span data-brand="Staff console"></span><span class="sp"></span><span class="chip" id="live">Connecting…</span>
 <select id="scope" aria-label="Data scope" title="Show real data, sample data, or both"><option value="all">Real + sample data</option><option value="real">Real data only</option><option value="sample">Sample data only</option></select>
-<input id="date" type="date" aria-label="Date"><button class="iconbtn" id="refresh" title="Refresh" aria-label="Refresh"></button><button class="iconbtn" id="out" title="Sign out" aria-label="Sign out"></button></header>
+<span class="chip" id="role" title="Signed in as"></span><input id="date" type="date" aria-label="Date"><button class="iconbtn" id="refresh" title="Refresh" aria-label="Refresh"></button><button class="iconbtn" id="out" title="Sign out" aria-label="Sign out"></button></header>
 <div class="shell"><aside class="side"><nav class="nav" id="nav" aria-label="Main"></nav><div class="foot">Live updates arrive within seconds. Customers see the same data on their tracking page.</div></aside><main class="main" id="main"></main></div></div>
 <script src="/common.js"></script><script src="/admin.js"></script></body></html>

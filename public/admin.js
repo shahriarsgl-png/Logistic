@@ -3,13 +3,15 @@ const KEY = 'sr_admin_token';
 const S = { route: 'dashboard', data: null, scope: localStorage.getItem('sr_scope') || 'all', lastOk: 0, es: null, t: null, layer: null, layerId: null, sel: new Set(), f: { q: '', status: '', driver: '', delayed: false, all: true }, nf: { channel: '', status: '', q: '', all: true }, report: null, photos: {}, ff: { all: true }, sort: { k: '', dir: 1 }, unreadOnly: false };
 const api = makeApi(KEY, () => showLogin());
 const isFinal = p => p.status === 'delivered' || p.status === 'failed';
-const ROUTES = [['dashboard', 'Dashboard', 'grid'], ['parcels', 'Parcels', 'package'], ['failed', 'Failed Deliveries', 'alert'], ['drivers', 'Drivers', 'users'], ['import', 'Manifest Import', 'upload'], ['notifications', 'Notifications', 'bell'], ['pickups', 'Pickups', 'truck'], ['international', 'International', 'globe'], ['rates', 'Rates & Services', 'tag'], ['reports', 'Daily Reports', 'chart']];
+const ROUTES = [['dashboard', 'Dashboard', 'grid'], ['parcels', 'Parcels', 'package'], ['failed', 'Failed Deliveries', 'alert'], ['drivers', 'Drivers', 'users'], ['import', 'Manifest Import', 'upload'], ['notifications', 'Notifications', 'bell'], ['pickups', 'Pickups', 'truck'], ['international', 'International', 'globe'], ['rates', 'Rates & Services', 'tag'], ['reports', 'Daily Reports', 'chart'], ['invoices', 'Invoices', 'list'], ['customers', 'Customers', 'user'], ['staff', 'Staff & Roles', 'shield']];
+const NEEDS = { dashboard: 'ops', parcels: 'ops', failed: 'ops', drivers: 'ops', import: 'ops', notifications: 'ops', pickups: 'ops', international: 'ops', rates: 'rates', reports: 'reports', invoices: 'invoices', customers: 'customers', staff: 'staff' };
+const allowed = k => !S.me || S.me.perms.includes(NEEDS[k]);
 $('#menu').append(icon('menu')); $('#menu').onclick = () => { const o = document.body.classList.toggle('navopen'); $('.side').style.top = document.querySelector('.appbar').getBoundingClientRect().bottom + 'px'; $('#menu').setAttribute('aria-expanded', o); };
 $('#main').addEventListener('click', () => document.body.classList.remove('navopen'));
 $('#refresh').append(icon('refresh')); $('#out').append(icon('logout')); $('#scope').value = S.scope;
 
 // ---------- auth ----------
-function showLogin() { localStorage.removeItem(KEY); $('#app').classList.add('hide'); $('#login').classList.remove('hide'); if (S.es) S.es.close(); }
+function showLogin() { S.me = null; localStorage.removeItem(KEY); $('#app').classList.add('hide'); $('#login').classList.remove('hide'); if (S.es) S.es.close(); }
 $('#lf').onsubmit = async e => {
   e.preventDefault(); $('#lerr').textContent = ''; const b = $('#go'); b.disabled = true;
   try { const r = await api('/api/auth/login', { method: 'POST', body: { role: 'admin', username: $('#un').value, password: $('#pw').value } }); localStorage.setItem(KEY, r.token); $('#pw').value = ''; start(); }
@@ -38,10 +40,10 @@ setInterval(tick, 1000); setInterval(() => { if (!$('#app').classList.contains('
 // ---------- navigation ----------
 function drawNav() {
   const late = S.data ? S.data.parcels.filter(p => p.delayed).length : 0, failedN = S.data ? S.data.parcels.filter(p => p.status === 'failed').length : 0;
-  fill($('#nav'), ROUTES.map(([k, l, i]) => h('button', { class: S.route === k ? 'on' : '', onclick: () => { location.hash = '#/' + k; } }, icon(i, 19), l, k === 'parcels' && late ? h('span', { class: 'cnt', title: 'Delayed parcels' }, late) : null, k === 'pickups' && S.data && S.data.pickupsOpen ? h('span', { class: 'cnt', title: 'Pickups waiting for confirmation' }, S.data.pickupsOpen) : null, k === 'international' && S.data && S.data.intlHold ? h('span', { class: 'cnt bad', title: 'Shipments held by customs' }, S.data.intlHold) : null, k === 'failed' && failedN ? h('span', { class: 'cnt bad', title: 'Failed deliveries' }, failedN) : null, k === 'notifications' && S.data && S.data.unread ? h('span', { class: 'cnt', title: 'Unread notifications' }, S.data.unread > 99 ? '99+' : S.data.unread) : null)));
+  fill($('#nav'), ROUTES.filter(r => allowed(r[0])).map(([k, l, i]) => h('button', { class: S.route === k ? 'on' : '', onclick: () => { location.hash = '#/' + k; } }, icon(i, 19), l, k === 'parcels' && late ? h('span', { class: 'cnt', title: 'Delayed parcels' }, late) : null, k === 'pickups' && S.data && S.data.pickupsOpen ? h('span', { class: 'cnt', title: 'Pickups waiting for confirmation' }, S.data.pickupsOpen) : null, k === 'international' && S.data && S.data.intlHold ? h('span', { class: 'cnt bad', title: 'Shipments held by customs' }, S.data.intlHold) : null, k === 'failed' && failedN ? h('span', { class: 'cnt bad', title: 'Failed deliveries' }, failedN) : null, k === 'notifications' && S.data && S.data.unread ? h('span', { class: 'cnt', title: 'Unread notifications' }, S.data.unread > 99 ? '99+' : S.data.unread) : null)));
 }
 function route() {
-  const r = (location.hash.replace(/^#\//, '') || 'dashboard'); S.route = VIEWS[r] ? r : 'dashboard'; S.sig = null; drawNav(); document.body.classList.remove('navopen'); S.skel = !S.data; if (S.skel) fill($('#main'), skeleton()); else VIEWS[S.route].mount(); if (S.data) VIEWS[S.route].update(); if ((S.route === 'parcels' && S.f.all) || (S.route === 'failed' && S.ff.all)) load();
+  const r = (location.hash.replace(/^#\//, '') || 'dashboard'); S.route = VIEWS[r] && allowed(r) ? r : (ROUTES.find(x => allowed(x[0])) || ['dashboard'])[0]; S.sig = null; drawNav(); document.body.classList.remove('navopen'); S.skel = !S.data; if (S.skel) fill($('#main'), skeleton()); else VIEWS[S.route].mount(); if (S.data) VIEWS[S.route].update(); if ((S.route === 'parcels' && S.f.all) || (S.route === 'failed' && S.ff.all)) load();
 }
 window.addEventListener('hashchange', route);
 const head = (title, sub, ...right) => h('div', { class: 'pagehead' }, h('div', {}, h('h2', {}, title), h('p', {}, sub)), h('span', { class: 'sp' }), right);
@@ -423,6 +425,54 @@ const intlView = {
   }
 };
 
-const VIEWS = { dashboard: dash, parcels: parcelsView, drivers: driversView, import: importView, notifications: notifView, reports: reportsView, failed: failedView, rates: ratesView, pickups: pickupsView, international: intlView };
-function start() { $('#login').classList.add('hide'); $('#app').classList.remove('hide'); route(); load(); connect(); }
+// ---------- finance and staff (v16) ----------
+const money = (v, cur) => { try { return new Intl.NumberFormat('en', { style: 'currency', currency: cur || 'USD' }).format(v); } catch { return (cur || '') + ' ' + Number(v).toFixed(2); } };
+const dshort = t => t ? new Date(t).toLocaleDateString('en', { year: 'numeric', month: 'short', day: 'numeric' }) : '-';
+let fv2 = {};
+const invoicesView = {
+  mount() {
+    fv2 = { status: fv2.status || '', q: '', open: null };
+    const sel = h('select', { 'aria-label': 'Status', onchange: e => { fv2.status = e.target.value; invoicesView.load(); } }, [['', 'All invoices'], ['unpaid', 'Unpaid'], ['paid', 'Paid']].map(([v, l]) => h('option', { value: v }, l))); sel.value = fv2.status;
+    const q = h('input', { type: 'search', placeholder: 'Search number, customer or tracking', 'aria-label': 'Search', oninput: e => { fv2.q = e.target.value; clearTimeout(fv2.t); fv2.t = setTimeout(invoicesView.load, 300); } });
+    fv2.box = h('div'); fill($('#main'), head('Invoices', 'Invoices are created when a signed-in customer books. Mark them paid after you collect payment at pickup.'), h('div', { class: 'filters' }, sel, q), fv2.box); invoicesView.load();
+  },
+  update() {},
+  async load() { try { fv2.r = await api('/api/admin/invoices?status=' + fv2.status + '&q=' + encodeURIComponent(fv2.q)); invoicesView.draw(); } catch (e) { fill(fv2.box, h('div', { class: 'notice bad' }, e.message)); } },
+  async setPaid(i, paid, method) { try { await api('/api/admin/invoices/' + i.id + '/paid', { method: 'POST', body: { paid, method } }); toast(paid ? 'Marked as paid' : 'Marked as unpaid', 'ok'); invoicesView.load(); } catch (e) { toast(e.message, 'err'); } },
+  async detail(i) {
+    const box = document.getElementById('invd' + i.id); if (!box) return; let d; try { d = await api('/api/admin/invoices/' + i.id); } catch (e) { fill(box, e.message); return; }
+    const m = h('select', { 'aria-label': 'Payment method' }, ['cash', 'card', 'transfer', 'other'].map(x => h('option', { value: x }, x[0].toUpperCase() + x.slice(1))));
+    fill(box, h('div', { class: 'pkd' }, h('div', { class: 'pkd-info' }, h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Description'), h('th', {}, 'Amount'))), h('tbody', {}, d.lines.map(l => h('tr', {}, h('td', {}, l.description), h('td', {}, money(l.amount, d.currency)))), h('tr', {}, h('td', {}, h('b', {}, 'Total')), h('td', {}, h('b', {}, money(d.total, d.currency))))))),
+      h('div', { class: 'pkd-act' }, i.status === 'paid' ? [h('p', { class: 'small' }, `Paid ${dshort(i.paidAt)} by ${i.paidBy || '-'} (${i.method || 'other'})`), h('div', { class: 'row' }, h('button', { class: 'btn ghost sm', onclick: () => invoicesView.setPaid(i, false) }, 'Mark as unpaid'))] : [h('b', { class: 'small' }, 'Payment received'), h('div', { class: 'row wrap' }, m, h('button', { class: 'btn', onclick: () => invoicesView.setPaid(i, true, m.value) }, icon('check', 16), 'Mark as paid'))])));
+  },
+  draw() {
+    const r = fv2.r, t = r.totals, cur = (r.invoices[0] || {}).currency || 'USD';
+    const rows = r.invoices.map(i => [h('tr', { class: 'clickrow' + (fv2.open === i.id ? ' open' : ''), onclick: () => { fv2.open = fv2.open === i.id ? null : i.id; invoicesView.draw(); } }, h('td', {}, h('b', { class: 'mono' }, i.number)), h('td', {}, i.customer, h('span', { class: 'meta' }, i.email)), h('td', {}, i.tracking || i.batch || '-'), h('td', {}, dshort(i.issuedAt)), h('td', {}, money(i.total, i.currency)), h('td', {}, h('span', { class: 'badge ' + (i.status === 'paid' ? 'delivered' : 'failed') }, icon(i.status === 'paid' ? 'check' : 'clock', 13), i.status === 'paid' ? 'Paid' : 'Unpaid'))), fv2.open === i.id ? h('tr', { class: 'detailrow' }, h('td', { colspan: 6 }, h('div', { id: 'invd' + i.id }, 'Loading…'))) : null]);
+    fill(fv2.box, h('div', { class: 'kpis' }, [['failed', 'Unpaid', t.unpaid + ' · ' + money(t.unpaidAmount, cur), 'clock'], ['delivered', 'Paid', t.paid + ' · ' + money(t.paidAmount, cur), 'check']].map(([cl, l, n, ic]) => h('div', { class: 'kpi ' + cl }, icon(ic, 20), h('b', {}, n), h('span', {}, l)))),
+      r.invoices.length ? h('div', { class: 'tablewrap mt' }, h('table', {}, h('thead', {}, h('tr', {}, ['Invoice', 'Customer', 'Parcel or batch', 'Issued', 'Total', 'Status'].map(x => h('th', {}, x)))), h('tbody', {}, rows))) : h('div', { class: 'empty' }, 'No invoices yet. They appear when a signed-in customer books a shipment.'));
+    if (fv2.open) invoicesView.detail(r.invoices.find(x => x.id === fv2.open) || { id: fv2.open });
+  }
+};
+const customersView = {
+  mount() { fv2 = { q: '' }; const q = h('input', { type: 'search', placeholder: 'Search name or email', 'aria-label': 'Search', oninput: e => { fv2.q = e.target.value; clearTimeout(fv2.t); fv2.t = setTimeout(customersView.load, 300); } }); fv2.box = h('div'); fill($('#main'), head('Customers', 'Customers who created an account. Guests who book without an account are not listed.'), h('div', { class: 'filters' }, q), fv2.box); customersView.load(); },
+  update() {},
+  async load() { try { const r = await api('/api/admin/customers?q=' + encodeURIComponent(fv2.q)); fill(fv2.box, r.customers.length ? h('div', { class: 'tablewrap' }, h('table', {}, h('thead', {}, h('tr', {}, ['Customer', 'Phone', 'Joined', 'Shipments', 'Invoices', 'Billed', 'Unpaid'].map(x => h('th', {}, x)))), h('tbody', {}, r.customers.map(c => h('tr', {}, h('td', {}, h('b', {}, c.name), h('span', { class: 'meta' }, c.email)), h('td', {}, c.phone || '-'), h('td', {}, dshort(c.joinedAt)), h('td', {}, c.shipments), h('td', {}, c.invoices), h('td', {}, money(c.billed)), h('td', {}, c.owed ? h('b', { style: 'color:var(--failed)' }, money(c.owed)) : '-')))))) : h('div', { class: 'empty' }, 'No customers found.')); } catch (e) { fill(fv2.box, h('div', { class: 'notice bad' }, e.message)); } }
+};
+let sv = {};
+const staffView = {
+  mount() { sv = { box: h('div') }; fill($('#main'), head('Staff & roles', 'Give each person their own sign-in and only the access their job needs.'), sv.box); staffView.load(); },
+  update() {},
+  async load() { try { sv.r = await api('/api/admin/staff'); staffView.draw(); } catch (e) { fill(sv.box, h('div', { class: 'notice bad' }, e.message)); } },
+  draw() {
+    const R = sv.r.roles, un = h('input', { placeholder: 'Username (letters, numbers)', required: true, maxlength: 30, autocomplete: 'off' }), nm = h('input', { placeholder: 'Full name', required: true, maxlength: 60 }), pw = h('input', { type: 'password', placeholder: 'Password (8+ with a letter and a number)', required: true, autocomplete: 'new-password' }), rl = h('select', { 'aria-label': 'Role' }, R.map(x => h('option', { value: x.code }, x.label)));
+    const form = h('form', { onsubmit: async e => { e.preventDefault(); try { await api('/api/admin/staff', { method: 'POST', body: { username: un.value, name: nm.value, password: pw.value, role: rl.value } }); toast('Staff account created', 'ok'); staffView.load(); } catch (x) { toast(x.message, 'err'); } } }, un, h('div', { style: 'height:8px' }), nm, h('div', { style: 'height:8px' }), rl, h('div', { style: 'height:8px' }), pw, h('button', { class: 'btn block mt' }, icon('plus', 16), 'Add staff'));
+    const upd = async (u, body, msg) => { try { await api('/api/admin/staff/' + u.id, { method: 'PUT', body }); toast(msg, 'ok'); staffView.load(); } catch (x) { toast(x.message, 'err'); } };
+    const rows = sv.r.staff.map(u => { const s2 = h('select', { 'aria-label': 'Role of ' + u.name, onchange: e => upd(u, { role: e.target.value }, 'Role updated') }, R.map(x => h('option', { value: x.code }, x.label))); s2.value = u.role;
+      return h('tr', {}, h('td', {}, h('b', {}, u.name), h('span', { class: 'meta' }, u.username)), h('td', {}, s2), h('td', {}, u.lastLogin ? dshort(u.lastLogin) : 'Never'), h('td', {}, h('span', { class: 'badge ' + (u.active ? 'delivered' : 'failed') }, u.active ? 'Active' : 'Disabled')), h('td', {}, h('div', { class: 'row' }, h('button', { class: 'btn ghost sm', onclick: () => upd(u, { active: !u.active }, u.active ? 'Account disabled' : 'Account enabled') }, u.active ? 'Disable' : 'Enable'), h('button', { class: 'btn ghost sm', onclick: () => { const p = prompt('New password for ' + u.name + ' (8+ characters, a letter and a number)'); if (p) upd(u, { password: p }, 'Password reset'); } }, 'Reset password')))); });
+    fill(sv.box, h('div', { class: 'grid3' }, h('div', {}, card('Roles', 'shield', h('dl', { class: 'info' }, R.map(x => [h('dt', {}, x.label), h('dd', {}, x.desc)]))), h('div', { class: 'tablewrap mt' }, sv.r.staff.length ? h('table', {}, h('thead', {}, h('tr', {}, ['Staff', 'Role', 'Last sign-in', 'Status', ''].map(x => h('th', {}, x)))), h('tbody', {}, rows)) : h('div', { class: 'empty' }, 'No staff accounts yet. The main admin (set in the server settings) always works.'))), card('Add a staff member', 'user', form)));
+  }
+};
+
+const VIEWS = { dashboard: dash, parcels: parcelsView, drivers: driversView, import: importView, notifications: notifView, reports: reportsView, failed: failedView, rates: ratesView, pickups: pickupsView, international: intlView, invoices: invoicesView, customers: customersView, staff: staffView };
+async function start() { $('#login').classList.add('hide'); $('#app').classList.remove('hide'); try { S.me = await api('/api/admin/me'); } catch { return; } const rb = $('#role'); if (rb) rb.textContent = S.me.name + ' · ' + S.me.label; if (location.hash && !allowed(location.hash.replace(/^#\//, ''))) location.hash = ''; route(); load(); connect(); }
 localStorage.getItem(KEY) ? start() : showLogin();

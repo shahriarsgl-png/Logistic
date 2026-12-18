@@ -10,6 +10,7 @@ const rates = require('./lib/rates');
 const bookings = require('./lib/bookings');
 const intl = require('./lib/international');
 const bulk = require('./lib/bulk');
+const staff = require('./lib/staff');
 const customers = require('./lib/customers');
 const { STATUSES, LABEL, FAIL_REASONS } = require('./lib/status');
 const { dateStr } = require('./lib/time');
@@ -48,7 +49,8 @@ function createApp() {
     const b = req.body || {}, key = req.ip + ':' + (b.role || '') + ':' + (b.driverId || b.username || '');
     if (!loginLimit(key)) return res.status(429).json({ error: 'Too many attempts. Please wait a few minutes and try again.' });
     if (b.role === 'admin') {
-      if (ADMIN_PASSWORD && auth.safeEq(b.username || '', ADMIN_USER) && auth.safeEq(b.password || '', ADMIN_PASSWORD)) return res.json({ token: auth.sign({ r: 'admin', n: ADMIN_USER }), role: 'admin', name: ADMIN_USER });
+      if (ADMIN_PASSWORD && auth.safeEq(b.username || '', ADMIN_USER) && auth.safeEq(b.password || '', ADMIN_PASSWORD)) return res.json({ token: auth.sign({ r: 'admin', n: ADMIN_USER, role: 'admin' }), role: 'admin', name: ADMIN_USER });
+      const sp = await staff.login(b.username, b.password); if (sp) return res.json({ token: auth.sign(sp), role: sp.role, name: sp.n });
     } else if (b.role === 'driver') {
       const d = (await db.query('SELECT id, name, pin_hash FROM drivers WHERE id = $1 AND active', [parseInt(b.driverId, 10) || 0])).rows[0];
       if (d && auth.checkPin(b.pin || '', d.pin_hash)) return res.json({ token: auth.sign({ r: 'driver', d: d.id, n: d.name }), role: 'driver', name: d.name, driverId: d.id });
@@ -109,15 +111,24 @@ function createApp() {
   }));
 
   // ----- admin / dispatcher -----
-  const admin = auth.need('admin');
+  // Role-based access: every admin route needs a staff token plus the right permission for the signed-in role.
+  const guard = perm => async (req, res, next) => auth.need('admin')(req, res, async () => {
+    try {
+      req.user.role = req.user.role || 'admin';
+      if (req.user.s) { const live = await staff.current(req.user.s); if (!live) return res.status(401).json({ error: 'Please sign in again' }); req.user.role = live; }
+      if (!staff.can(req.user.role, perm)) return res.status(403).json({ error: 'Your role (' + (staff.ROLES[req.user.role] || {}).label + ') does not allow this' });
+      next();
+    } catch (e) { next(e); }
+  });
+  const admin = guard('ops'), anyStaff = guard('any'), repG = guard('reports'), ratesG = guard('rates'), invG = guard('invoices'), custG = guard('customers'), staffG = guard('staff');
   const sse = new Set();
   svc.bus.on('change', e => { for (const r of sse) r.write('data: ' + JSON.stringify(e) + '\n\n'); });
   setInterval(() => { for (const r of sse) r.write(': hb\n\n'); }, 15000).unref();
-  app.get('/api/admin/stream', (req, res, next) => { req.allowQueryToken = true; next(); }, admin, (req, res) => {
+  app.get('/api/admin/stream', (req, res, next) => { req.allowQueryToken = true; next(); }, anyStaff, (req, res) => {
     res.set({ 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
     res.flushHeaders(); res.write('retry: 3000\n\n'); sse.add(res); req.on('close', () => sse.delete(res));
   });
-  app.get('/api/admin/board', admin, ah(async (req, res) => res.json(await svc.board({ date: dateOf(req.query.date), scope: scopeOf(req.query.scope) }))));
+  app.get('/api/admin/board', anyStaff, ah(async (req, res) => res.json(await svc.board({ date: dateOf(req.query.date), scope: scopeOf(req.query.scope) }))));
   app.get('/api/admin/parcels/:id', admin, ah(async (req, res) => res.json(await svc.parcelDetail(parseInt(req.params.id, 10) || 0))));
   app.get('/api/admin/proofs/:id', admin, ah(async (req, res) => {
     const r = (await db.query('SELECT mime, data FROM proofs WHERE id = $1', [parseInt(req.params.id, 10) || 0])).rows[0];
@@ -136,21 +147,29 @@ function createApp() {
     .map(m => ({ id: m.id, filename: m.filename, shop: m.shop, by: m.uploaded_by, total: m.total_rows, imported: m.imported_count, duplicates: m.duplicate_count, errors: m.error_count, isSample: m.is_sample, at: new Date(m.created_at).getTime() })))));
   app.get('/api/admin/notifications', admin, ah(async (req, res) => res.json(await svc.notifications({ date: dateOf(req.query.date), scope: scopeOf(req.query.scope), channel: req.query.channel, status: req.query.status, q: req.query.q }))));
   app.post('/api/admin/notifications/read', admin, ah(async (req, res) => res.json(await svc.markRead({ ids: req.body.ids, all: !!req.body.all, scope: scopeOf(req.body.scope) }))));
-  app.get('/api/admin/rates/config', admin, ah(async (req, res) => res.json(await rates.adminConfig())));
-  app.put('/api/admin/rates/settings', admin, ah(async (req, res) => res.json(await rates.saveSettings(actor(req), req.body))));
-  app.put('/api/admin/rates/services/:code', admin, ah(async (req, res) => res.json(await rates.saveService(actor(req), String(req.params.code).slice(0, 30), req.body))));
-  app.put('/api/admin/rates/countries/:code', admin, ah(async (req, res) => res.json(await rates.saveCountry(actor(req), String(req.params.code).toUpperCase().slice(0, 2), req.body))));
+  app.get('/api/admin/rates/config', ratesG, ah(async (req, res) => res.json(await rates.adminConfig())));
+  app.put('/api/admin/rates/settings', ratesG, ah(async (req, res) => res.json(await rates.saveSettings(actor(req), req.body))));
+  app.put('/api/admin/rates/services/:code', ratesG, ah(async (req, res) => res.json(await rates.saveService(actor(req), String(req.params.code).slice(0, 30), req.body))));
+  app.put('/api/admin/rates/countries/:code', ratesG, ah(async (req, res) => res.json(await rates.saveCountry(actor(req), String(req.params.code).toUpperCase().slice(0, 2), req.body))));
   const T = process.env.NODE_ENV === 'test' ? 100 : 1, bulkPrev = auth.limiter(20 * T, 10 * 60 * 1000), bulkBook = auth.limiter(6 * T, 10 * 60 * 1000);
   app.post('/api/bulk/preview', ah(async (req, res) => { if (!bulkPrev(req.ip)) return res.status(429).json({ error: 'Too many uploads from this connection. Please wait a few minutes.' }); res.json(await bulk.preview(req.body)); }));
   app.post('/api/bulk/book', ah(async (req, res) => { if (!bulkBook(req.ip)) return res.status(429).json({ error: 'Too many bulk bookings from this connection. Please wait a few minutes.' }); res.json(await bulk.createBulk(req.body, baseUrl(req), optCustomer(req))); }));
   app.get('/api/intl/meta', (req, res) => res.json({ contentTypes: intl.CONTENT_TYPES, incoterms: intl.INCOTERMS, restricted: ['Weapons, firearms and ammunition', 'Explosives, fireworks and flammable liquids or aerosols', 'Loose or damaged lithium batteries', 'Illegal drugs and controlled substances', 'Cash, banknotes and counterfeit goods', 'Live animals and human remains', 'Radioactive, toxic or poisonous materials'] }));
+  app.get('/api/admin/me', anyStaff, (req, res) => res.json({ name: req.user.n, role: req.user.role, label: staff.ROLES[req.user.role].label, perms: staff.ROLES[req.user.role].perms }));
+  app.get('/api/admin/staff', staffG, ah(async (req, res) => res.json({ staff: await staff.list(), roles: Object.entries(staff.ROLES).map(([k, v]) => ({ code: k, label: v.label, desc: v.desc })) })));
+  app.post('/api/admin/staff', staffG, ah(async (req, res) => res.json(await staff.create(req.body))));
+  app.put('/api/admin/staff/:id', staffG, ah(async (req, res) => res.json(await staff.update(parseInt(req.params.id, 10) || 0, req.body, req.user.s || -1))));
+  app.get('/api/admin/invoices', invG, ah(async (req, res) => res.json(await staff.invoices({ status: req.query.status, q: req.query.q }))));
+  app.get('/api/admin/invoices/:id', invG, ah(async (req, res) => res.json(await staff.invoiceFull(parseInt(req.params.id, 10) || 0))));
+  app.post('/api/admin/invoices/:id/paid', invG, ah(async (req, res) => res.json(await staff.setPaid(parseInt(req.params.id, 10) || 0, req.body, actor(req)))));
+  app.get('/api/admin/customers', custG, ah(async (req, res) => res.json({ customers: await staff.customers({ q: req.query.q }) })));
   app.get('/api/admin/international', admin, ah(async (req, res) => res.json(await intl.list({ stage: req.query.stage }))));
   app.post('/api/admin/parcels/:id/milestone', admin, ah(async (req, res) => res.json(await intl.milestone(parseInt(req.params.id, 10) || 0, req.body, actor(req), baseUrl(req)))));
   app.get('/api/admin/pickups', admin, ah(async (req, res) => res.json(await bookings.listPickups({ status: req.query.status, date: req.query.date }))));
   app.get('/api/admin/pickups/:id', admin, ah(async (req, res) => res.json(await bookings.pickupDetail(parseInt(req.params.id, 10) || 0))));
   app.post('/api/admin/pickups/:id/action', admin, ah(async (req, res) => res.json(await bookings.pickupAction(parseInt(req.params.id, 10) || 0, req.body, actor(req), baseUrl(req)))));
-  app.get('/api/admin/report', admin, ah(async (req, res) => res.json(await svc.report({ date: dateOf(req.query.date) === 'all' ? dateStr() : dateOf(req.query.date), scope: scopeOf(req.query.scope) }))));
-  app.get('/api/admin/report.csv', admin, ah(async (req, res) => {
+  app.get('/api/admin/report', repG, ah(async (req, res) => res.json(await svc.report({ date: dateOf(req.query.date) === 'all' ? dateStr() : dateOf(req.query.date), scope: scopeOf(req.query.scope) }))));
+  app.get('/api/admin/report.csv', repG, ah(async (req, res) => {
     const d = dateOf(req.query.date) === 'all' ? dateStr() : dateOf(req.query.date);
     res.set({ 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="swiftroute-report-${d}.csv"` }).send(await svc.reportCsv({ date: d, scope: scopeOf(req.query.scope) }));
   }));
