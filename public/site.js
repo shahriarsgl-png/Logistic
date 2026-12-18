@@ -1,7 +1,7 @@
 'use strict';
 // Shared public-site header, footer and image helper. Requires common.js.
 (function () {
-  const NAV = [['/', 'Home'], ['/rates', 'Calculate Rates'], ['/#track', 'Track Shipment'], ['/domestic', 'Domestic'], ['/international', 'International'], ['/business', 'Business'], ['/#contact', 'Contact']];
+  const NAV = [['/', 'Home'], ['/ship', 'Book a Pickup'], ['/rates', 'Calculate Rates'], ['/#track', 'Track Shipment'], ['/domestic', 'Domestic'], ['/international', 'International'], ['/business', 'Business'], ['/#contact', 'Contact']];
   const here = location.pathname.replace(/\/+$/, '') || '/';
   const hdr = document.getElementById('site-header');
   if (hdr) {
@@ -13,7 +13,7 @@
   if (ft) {
     ft.className = 'sitefoot';
     ft.append(h('div', { class: 'sf-grid' }, h('div', {}, brand(''), h('p', { class: 'sf-about' }, 'Domestic and international shipping with doorstep pickup and real-time parcel tracking.')),
-      h('div', {}, h('h4', {}, 'Ship'), h('a', { href: '/rates' }, 'Calculate rates'), h('a', { href: '/services' }, 'All services'), h('a', { href: '/domestic' }, 'Domestic shipping'), h('a', { href: '/international' }, 'International shipping')),
+      h('div', {}, h('h4', {}, 'Ship'), h('a', { href: '/ship' }, 'Book and schedule a pickup'), h('a', { href: '/rates' }, 'Calculate rates'), h('a', { href: '/services' }, 'All services'), h('a', { href: '/domestic' }, 'Domestic shipping'), h('a', { href: '/international' }, 'International shipping')),
       h('div', {}, h('h4', {}, 'Business'), h('a', { href: '/business' }, 'Bulk shipping'), h('a', { href: '/dispatcher' }, 'Dispatcher sign in'), h('a', { href: '/driver' }, 'Driver app')),
       h('div', {}, h('h4', {}, 'Support'), h('a', { href: '/#track' }, 'Track a shipment'), h('a', { href: '/#contact' }, 'Contact'), h('a', { href: '/about' }, 'About this project'))),
       h('p', { class: 'sf-copy' }, 'SwiftRoute Logistic · Cloud Computing project, Kyungsung University. Shipping prices shown on this site are indicative estimates.'));

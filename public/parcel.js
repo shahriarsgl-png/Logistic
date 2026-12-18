@@ -28,6 +28,10 @@ function prefCard(d) {
   sel.value = d.notifyPref || 'both';
   return h('div', { class: 'card mt2', style: 'padding:14px 16px' }, h('label', { class: 'lbl', for: 'np' }, 'Send me updates by'), (sel.id = 'np', sel));
 }
+function pickupCard(d) {
+  const k = d.pickup; if (!d.booking || !k) return null; const bad = k.status === 'failed', ok = k.status === 'picked_up';
+  return h('div', { class: 'notice ' + (bad ? 'bad' : ok ? 'ok' : '') }, icon(ok ? 'check' : bad ? 'alert' : 'clock', 18), h('div', {}, 'Pickup: ' + k.label, h('small', {}, (k.date || '') + (k.slot ? ', ' + k.slot.replace('-', ' – ') : '') + (k.attempt > 1 ? ' (attempt ' + k.attempt + ')' : '')), bad && k.reason ? h('small', {}, 'Reason: ' + k.reason) : null, bad ? h('small', {}, 'We will contact the sender to arrange a new pickup.') : null, !ok && !bad ? h('small', {}, 'Please have the parcel ready at the pickup address.') : null));
+}
 function render(d) {
   const st = d.status, failed = st === 'failed', idx = STAGES.indexOf(failed ? 'out_for_delivery' : st) + (st === 'delivered' ? 0 : 0), end = failed || st === 'delivered';
   const reach = st === 'delivered' ? 4 : failed ? 4 : idx, fillPct = 80 * reach / 4;
@@ -40,13 +44,13 @@ function render(d) {
   rows.push(['Recipient', d.recipient], ['Latest update', d.updatedAt ? dt(d.updatedAt) : '-']);
   fill($('#box'),
     h('div', { class: 'thero' }, h('div', { class: 'tn' }, 'Tracking number'), h('div', { class: 'tnum mono' }, d.trackingNumber), h('div', { class: 'status-ic ' + st }, icon({ imported: 'list', assigned: 'user', picked_up: 'package', out_for_delivery: 'truck', delivered: 'check', failed: 'alert' }[st], 38)),
-      h('h2', {}, HEAD[st]), h('p', { class: 'muted mt' }, sub)),
+      h('h2', {}, d.booking && st === 'imported' ? (d.pickup && d.pickup.status === 'picked_up' ? 'Collected and being prepared' : d.statusLabel) : HEAD[st]), h('p', { class: 'muted mt' }, d.booking && st === 'imported' ? (d.pickup && d.pickup.status === 'picked_up' ? 'The courier collected your parcel. A driver will be assigned for delivery.' : 'Your booking is confirmed. Delivery starts after the pickup.') : sub)),
     h('div', { class: 'rt', role: 'img', 'aria-label': 'Progress: ' + d.statusLabel }, h('div', { class: 'fillbar', style: `width:${fillPct}%` }), !end ? h('div', { class: 'rt-truck', style: `left:${10 + fillPct}%` }, icon('truck', 28)) : null, nodes),
     d.delayed && !end ? h('div', { class: 'notice' }, icon('clock', 18), h('div', {}, 'Running a little late', h('small', {}, 'Thank you for your patience. The driver is working through today\'s route.'))) : null,
     failed && d.failure ? h('div', { class: 'notice bad' }, icon('alert', 18), h('div', {}, 'Delivery failed: ' + (d.failure.reason || 'Delivery problem'), d.failure.note ? h('small', {}, '"' + d.failure.note + '"') : null, h('small', {}, 'We will contact you to arrange a new delivery.'))) : null,
     st === 'delivered' ? h('div', { class: 'notice ok' }, icon('check', 18), h('div', {}, 'Delivered' + (d.updatedAt ? ' at ' + hm(d.updatedAt) : ''), d.deliveryNote ? h('small', {}, '"' + d.deliveryNote + '"') : null, d.hasProof ? h('small', {}, 'Proof of delivery was recorded by the driver.') : null)) : null,
-    helpCard(d), rateCard(d), prefCard(d),
-    h('div', { class: 'routecard' }, h('div', { class: 'rc-pt' }, icon('package', 18), h('span', {}, h('small', {}, 'From'), h('b', {}, d.shop))), h('div', { class: 'rc-line' }, d.priority === 'express' ? h('span', { class: 'badge express' }, icon('bolt', 12), 'Express') : null), h('div', { class: 'rc-pt' }, icon('home', 18), h('span', {}, h('small', {}, 'To'), h('b', {}, 'Your address')))),
+    pickupCard(d), helpCard(d), rateCard(d), prefCard(d),
+    h('div', { class: 'routecard' }, h('div', { class: 'rc-pt' }, icon('package', 18), h('span', {}, h('small', {}, 'From'), h('b', {}, d.route && d.route.from ? d.route.from : d.shop))), h('div', { class: 'rc-line' }, d.priority === 'express' ? h('span', { class: 'badge express' }, icon('bolt', 12), 'Express') : null), h('div', { class: 'rc-pt' }, icon('home', 18), h('span', {}, h('small', {}, 'To'), h('b', {}, d.route && d.route.to ? d.route.to : 'Your address')))),
     h('h4', { class: 'muted mt2 small', style: 'text-transform:uppercase;letter-spacing:.07em' }, 'Parcel details'), h('dl', { class: 'info mt' }, rows.map(r => [h('dt', {}, r[0]), h('dd', {}, r[1])])),
     h('h4', { class: 'muted mt2 small', style: 'text-transform:uppercase;letter-spacing:.07em' }, 'Delivery progress'),
     h('ul', { class: 'tl mt' }, d.timeline.map((t, i) => h('li', { class: t.status + (i === d.timeline.length - 1 ? ' now' : '') }, t.label, h('small', {}, dt(t.at)), t.reason ? h('small', {}, 'Reason: ' + t.reason) : null, t.note ? h('small', {}, '"' + t.note + '"') : null))));

@@ -3,7 +3,7 @@ const KEY = 'sr_admin_token';
 const S = { route: 'dashboard', data: null, scope: localStorage.getItem('sr_scope') || 'all', lastOk: 0, es: null, t: null, layer: null, layerId: null, sel: new Set(), f: { q: '', status: '', driver: '', delayed: false, all: true }, nf: { channel: '', status: '', q: '', all: true }, report: null, photos: {}, ff: { all: true }, sort: { k: '', dir: 1 }, unreadOnly: false };
 const api = makeApi(KEY, () => showLogin());
 const isFinal = p => p.status === 'delivered' || p.status === 'failed';
-const ROUTES = [['dashboard', 'Dashboard', 'grid'], ['parcels', 'Parcels', 'package'], ['failed', 'Failed Deliveries', 'alert'], ['drivers', 'Drivers', 'users'], ['import', 'Manifest Import', 'upload'], ['notifications', 'Notifications', 'bell'], ['rates', 'Rates & Services', 'tag'], ['reports', 'Daily Reports', 'chart']];
+const ROUTES = [['dashboard', 'Dashboard', 'grid'], ['parcels', 'Parcels', 'package'], ['failed', 'Failed Deliveries', 'alert'], ['drivers', 'Drivers', 'users'], ['import', 'Manifest Import', 'upload'], ['notifications', 'Notifications', 'bell'], ['pickups', 'Pickups', 'truck'], ['rates', 'Rates & Services', 'tag'], ['reports', 'Daily Reports', 'chart']];
 $('#menu').append(icon('menu')); $('#menu').onclick = () => { const o = document.body.classList.toggle('navopen'); $('.side').style.top = document.querySelector('.appbar').getBoundingClientRect().bottom + 'px'; $('#menu').setAttribute('aria-expanded', o); };
 $('#main').addEventListener('click', () => document.body.classList.remove('navopen'));
 $('#refresh').append(icon('refresh')); $('#out').append(icon('logout')); $('#scope').value = S.scope;
@@ -38,7 +38,7 @@ setInterval(tick, 1000); setInterval(() => { if (!$('#app').classList.contains('
 // ---------- navigation ----------
 function drawNav() {
   const late = S.data ? S.data.parcels.filter(p => p.delayed).length : 0, failedN = S.data ? S.data.parcels.filter(p => p.status === 'failed').length : 0;
-  fill($('#nav'), ROUTES.map(([k, l, i]) => h('button', { class: S.route === k ? 'on' : '', onclick: () => { location.hash = '#/' + k; } }, icon(i, 19), l, k === 'parcels' && late ? h('span', { class: 'cnt', title: 'Delayed parcels' }, late) : null, k === 'failed' && failedN ? h('span', { class: 'cnt bad', title: 'Failed deliveries' }, failedN) : null, k === 'notifications' && S.data && S.data.unread ? h('span', { class: 'cnt', title: 'Unread notifications' }, S.data.unread > 99 ? '99+' : S.data.unread) : null)));
+  fill($('#nav'), ROUTES.map(([k, l, i]) => h('button', { class: S.route === k ? 'on' : '', onclick: () => { location.hash = '#/' + k; } }, icon(i, 19), l, k === 'parcels' && late ? h('span', { class: 'cnt', title: 'Delayed parcels' }, late) : null, k === 'pickups' && S.data && S.data.pickupsOpen ? h('span', { class: 'cnt', title: 'Pickups waiting for confirmation' }, S.data.pickupsOpen) : null, k === 'failed' && failedN ? h('span', { class: 'cnt bad', title: 'Failed deliveries' }, failedN) : null, k === 'notifications' && S.data && S.data.unread ? h('span', { class: 'cnt', title: 'Unread notifications' }, S.data.unread > 99 ? '99+' : S.data.unread) : null)));
 }
 function route() {
   const r = (location.hash.replace(/^#\//, '') || 'dashboard'); S.route = VIEWS[r] ? r : 'dashboard'; S.sig = null; drawNav(); document.body.classList.remove('navopen'); S.skel = !S.data; if (S.skel) fill($('#main'), skeleton()); else VIEWS[S.route].mount(); if (S.data) VIEWS[S.route].update(); if ((S.route === 'parcels' && S.f.all) || (S.route === 'failed' && S.ff.all)) load();
@@ -309,9 +309,9 @@ const ratesView = {
     const C = rm.cfg, S = C.settings, num = (v, o = {}) => h('input', { type: 'number', step: o.step || '0.01', min: o.min ?? 0, value: v, ...o.attrs });
     const save = async (fn, okMsg) => { try { await fn(); toast(okMsg, 'ok'); await ratesView.load(); } catch (e) { toast(e.message, 'err'); } };
     const fields = [['dim_divisor', 'Dimensional divisor', '1'], ['fuel_pct', 'Fuel surcharge %', '0.1'], ['remote_fee', 'Remote area fee', '0.01'], ['pickup_fee', 'Doorstep pickup fee', '0.01'], ['customs_fee', 'Customs handling fee', '0.01'], ['round_step', 'Weight rounding (kg)', '0.1']];
-    const sin = {}; fields.forEach(([k, , st]) => { sin[k] = num(S[k], { step: st }); }); sin.currency = h('input', { value: S.currency, maxlength: 3 }); sin.home = h('input', { value: S.home_country, maxlength: 2 }); sin.pref = h('input', { value: S.remote_prefixes, placeholder: 'e.g. 63' });
-    const settings = card('Calculation settings', 'tag', h('div', { class: 'setgrid' }, fields.map(([k, l]) => h('div', {}, h('label', { class: 'lbl' }, l), sin[k])), h('div', {}, h('label', { class: 'lbl' }, 'Currency (ISO)'), sin.currency), h('div', {}, h('label', { class: 'lbl' }, 'Home country (ISO)'), sin.home), h('div', {}, h('label', { class: 'lbl' }, 'Domestic remote postal prefixes'), sin.pref)),
-      h('div', { class: 'row mt' }, h('button', { class: 'btn', onclick: () => save(() => api('/api/admin/rates/settings', { method: 'PUT', body: { ...Object.fromEntries(fields.map(([k]) => [k, sin[k].value])), currency: sin.currency.value, home_country: sin.home.value, remote_prefixes: sin.pref.value } }), 'Settings saved') }, 'Save settings'), h('span', { class: 'muted small' }, 'Volumetric weight = length × width × height ÷ divisor.')));
+    const sin = {}; fields.forEach(([k, , st]) => { sin[k] = num(S[k], { step: st }); }); sin.slots = h('input', { value: S.pickup_slots, placeholder: '09:00-12:00,12:00-15:00' }); sin.cap = num(S.pickup_capacity, { step: '1', min: 1 }); sin.days = h('input', { value: S.pickup_days, placeholder: '1,2,3,4,5,6 (0 = Sunday)' }); sin.currency = h('input', { value: S.currency, maxlength: 3 }); sin.home = h('input', { value: S.home_country, maxlength: 2 }); sin.pref = h('input', { value: S.remote_prefixes, placeholder: 'e.g. 63' });
+    const settings = card('Calculation settings', 'tag', h('div', { class: 'setgrid' }, fields.map(([k, l]) => h('div', {}, h('label', { class: 'lbl' }, l), sin[k])), h('div', {}, h('label', { class: 'lbl' }, 'Currency (ISO)'), sin.currency), h('div', {}, h('label', { class: 'lbl' }, 'Home country (ISO)'), sin.home), h('div', {}, h('label', { class: 'lbl' }, 'Domestic remote postal prefixes'), sin.pref), h('div', {}, h('label', { class: 'lbl' }, 'Pickup time slots (HH:MM-HH:MM, comma separated)'), sin.slots), h('div', {}, h('label', { class: 'lbl' }, 'Pickups per slot (capacity)'), sin.cap), h('div', {}, h('label', { class: 'lbl' }, 'Pickup weekdays (0 = Sunday)'), sin.days)),
+      h('div', { class: 'row mt' }, h('button', { class: 'btn', onclick: () => save(() => api('/api/admin/rates/settings', { method: 'PUT', body: { ...Object.fromEntries(fields.map(([k]) => [k, sin[k].value])), currency: sin.currency.value, home_country: sin.home.value, remote_prefixes: sin.pref.value, pickup_slots: sin.slots.value, pickup_capacity: sin.cap.value, pickup_days: sin.days.value } }), 'Settings saved') }, 'Save settings'), h('span', { class: 'muted small' }, 'Volumetric weight = length × width × height ÷ divisor.')));
     const svcCards = C.services.map(sv => {
       const rows = C.rates.filter(r => r.service_code === sv.code).sort((a, b) => a.zone - b.zone), name = h('input', { value: sv.name }), act = h('input', { type: 'checkbox', checked: sv.active }), pu = h('input', { type: 'checkbox', checked: sv.pickup_available }), vol = h('input', { type: 'checkbox', checked: sv.use_volumetric }), mx = num(sv.max_kg_per_pkg, { step: '0.5' }), mp = num(sv.min_packages, { step: '1', min: 1 });
       const ri = rows.map(r => ({ zone: r.zone, base: num(r.base_fee), kg: num(r.per_kg), min: num(r.min_charge), t1: num(r.transit_min, { step: '1' }), t2: num(r.transit_max, { step: '1' }) }));
@@ -350,6 +350,50 @@ const reportsView = {
   }
 };
 
-const VIEWS = { dashboard: dash, parcels: parcelsView, drivers: driversView, import: importView, notifications: notifView, reports: reportsView, failed: failedView, rates: ratesView };
+// ---------- pickups ----------
+let pk = {};
+const PKS = { requested: 'imported', confirmed: 'assigned', assigned: 'assigned', enroute: 'out_for_delivery', picked_up: 'delivered', failed: 'failed', rescheduled: 'imported' };
+const PKL = { requested: 'Requested', confirmed: 'Confirmed', assigned: 'Assigned', enroute: 'En route', picked_up: 'Picked up', failed: 'Failed pickup', rescheduled: 'Rescheduled' };
+const pkBadge = s => h('span', { class: 'badge ' + PKS[s] }, icon(s === 'failed' ? 'alert' : s === 'picked_up' ? 'check' : 'clock', 13), PKL[s] || s);
+const pickupsView = {
+  mount() {
+    pk = { f: pk.f || { status: 'open', date: '' }, open: pk.open || null, last: '' };
+    pk.status = h('select', { 'aria-label': 'Status', onchange: e => { pk.f.status = e.target.value; pickupsView.update(true); } }, [['open', 'Open pickups'], ['all', 'All'], ...Object.entries(PKL)].map(([v, l]) => h('option', { value: v }, l))); pk.status.value = pk.f.status;
+    pk.date = h('input', { type: 'date', value: pk.f.date, 'aria-label': 'Pickup date', onchange: e => { pk.f.date = e.target.value; pickupsView.update(true); } }); pk.box = h('div');
+    fill($('#main'), head('Pickups', 'Doorstep pickup requests from customer bookings. Confirm, assign a pickup person and mark the result. A parcel joins delivery planning only after pickup is done.', h('button', { class: 'btn ghost', onclick: () => { pk.f = { status: 'open', date: '' }; pk.status.value = 'open'; pk.date.value = ''; pickupsView.update(true); } }, 'Clear filters')), h('div', { class: 'filters' }, pk.status, pk.date), pk.box);
+  },
+  async update(force) {
+    let r; try { r = await api('/api/admin/pickups?status=' + pk.f.status + (pk.f.date ? '&date=' + pk.f.date : '')); } catch { return; }
+    const sig = JSON.stringify(r); if (!force && sig === pk.last) return; pk.last = sig; pk.r = r; pickupsView.draw();
+  },
+  draw() {
+    const r = pk.r, c = r.counts, n = k => c[k] || 0;
+    const K = [['imported', 'Waiting for confirmation', n('requested') + n('rescheduled'), 'clock'], ['assigned', 'Confirmed or assigned', n('confirmed') + n('assigned'), 'user'], ['out_for_delivery', 'En route', n('enroute'), 'truck'], ['delivered', 'Picked up', n('picked_up'), 'check'], ['failed', 'Failed pickups', n('failed'), 'alert']];
+    const days = [...new Set(r.week.map(w => w.d))]; const week = []; for (let i = 0; i < 7; i++) { const d = new Date(r.today + 'T00:00:00'); d.setDate(d.getDate() + i); week.push(d.toISOString().slice(0, 10)); }
+    const cnt = (d, s) => (r.week.find(w => w.d === d && w.slot === s) || {}).n || 0;
+    const strip = h('div', { class: 'tablewrap' }, h('table', { class: 'pkweek' }, h('thead', {}, h('tr', {}, h('th', {}, 'Slot'), week.map(d => h('th', {}, new Date(d + 'T00:00:00').toLocaleDateString('en', { weekday: 'short', day: 'numeric' }))))), h('tbody', {}, r.slots.map(s => h('tr', {}, h('td', {}, h('b', {}, s.replace('-', ' – '))), week.map(d => { const v = cnt(d, s); return h('td', { class: v >= r.capacity ? 'full' : v ? 'some' : '' }, v + ' / ' + r.capacity); }))))));
+    const rows = r.pickups.map(k => [h('tr', { class: 'clickrow' + (pk.open === k.id ? ' open' : ''), onclick: () => { pk.open = pk.open === k.id ? null : k.id; pickupsView.draw(); } }, h('td', {}, h('b', { class: 'mono' }, k.ref)), h('td', {}, k.date, h('span', { class: 'meta' }, k.slot.replace('-', ' – '))), h('td', {}, k.contactName, h('span', { class: 'meta' }, k.contactPhone)), h('td', {}, k.address, h('span', { class: 'meta' }, k.city + ' ' + k.postal)), h('td', {}, (k.parcels || []).map(p => h('div', { class: 'mono small' }, p.tracking))), h('td', {}, k.driverName || '-'), h('td', {}, pkBadge(k.status), k.attempt > 1 ? h('span', { class: 'meta' }, 'attempt ' + k.attempt) : null)), pk.open === k.id ? h('tr', { class: 'detailrow' }, h('td', { colspan: 7 }, h('div', { id: 'pkd' + k.id }, 'Loading…'))) : null]);
+    fill(pk.box, h('div', { class: 'kpis' }, K.map(([cl, l, v, i]) => h('div', { class: 'kpi ' + cl }, h('span', { class: 'ki' }, icon(i, 22)), h('span', {}, h('b', {}, v), h('span', { class: 'l' }, l))))),
+      card('Next 7 days: booked pickups per slot', 'chart', strip, h('p', { class: 'muted small mt' }, 'Capacity per slot is set in Rates & Services. Failed pickups do not use capacity.')),
+      h('div', { class: 'mt2' }, card(`Pickup requests (${r.pickups.length})`, 'truck', r.pickups.length ? h('div', { class: 'tablewrap' }, h('table', { class: 'tbl' }, h('thead', {}, h('tr', {}, ['Ref', 'When', 'Contact', 'Pickup address', 'Parcel', 'Pickup person', 'Status'].map(x => h('th', {}, x)))), h('tbody', {}, rows))) : empty('truck', 'No pickups match these filters'))));
+    if (pk.open) pickupsView.detail(pk.open);
+  },
+  async detail(id) {
+    const box = document.getElementById('pkd' + id); if (!box) return; let d, dr; try { d = await api('/api/admin/pickups/' + id); dr = (S.data && S.data.drivers) || []; } catch (e) { fill(box, e.message); return; }
+    const k = d.pickup, R = pk.r, act = async (action, extra = {}) => { try { await api('/api/admin/pickups/' + id + '/action', { method: 'POST', body: { action, requestId: crypto.randomUUID(), ...extra } }); toast('Updated', 'ok'); pickupsView.update(true); load(); } catch (e) { toast(e.message, 'err'); } };
+    const drv = h('select', { 'aria-label': 'Pickup person' }, h('option', { value: '' }, 'Choose pickup person'), dr.filter(x => x.active !== false).map(x => h('option', { value: x.id }, x.name))); if (k.driverId) drv.value = k.driverId;
+    const reason = h('select', { 'aria-label': 'Failure reason' }, h('option', { value: '' }, 'Failure reason'), R.failReasons.map(x => h('option', { value: x }, x)));
+    const nd = h('input', { type: 'date', min: R.today, value: k.date, 'aria-label': 'New date' }), ns = h('select', { 'aria-label': 'New slot' }, R.slots.map(s => h('option', { value: s }, s.replace('-', ' – ')))); ns.value = k.slot;
+    const open = !['picked_up'].includes(k.status), can = (...s) => s.includes(k.status), btn = (l, fn, cls = '') => h('button', { class: 'btn sm ' + cls, onclick: e => { e.stopPropagation(); fn(); } }, l);
+    fill(box, h('div', { class: 'pkd' }, h('div', { class: 'pkd-info' }, h('dl', { class: 'info' }, h('dt', {}, 'Type'), h('dd', {}, k.type), h('dt', {}, 'Instructions'), h('dd', {}, k.instructions || '-'), h('dt', {}, 'Parcels'), h('dd', {}, d.parcels.map(p => p.tracking + ' (' + p.recipient + ')').join(', ') || '-'), k.failureReason && k.status === 'failed' ? [h('dt', {}, 'Failure'), h('dd', {}, k.failureReason)] : null)),
+      open ? h('div', { class: 'pkd-act' }, h('div', { class: 'row wrap' }, can('requested', 'rescheduled') ? btn('Confirm pickup', () => act('confirm')) : null, drv, btn(k.status === 'assigned' ? 'Change pickup person' : 'Assign', () => drv.value ? act('assign', { driverId: drv.value }) : toast('Choose a pickup person', 'err'), 'ghost'),
+        can('assigned') ? btn('Mark en route', () => act('enroute'), 'ghost') : null, can('assigned', 'enroute') ? btn('Mark picked up', () => act('picked_up')) : null),
+        can('failed') ? null : h('div', { class: 'row wrap' }, reason, btn('Mark failed', () => reason.value ? act('failed', { reason: reason.value }) : toast('Choose the failure reason', 'err'), 'ghost danger')),
+        h('div', { class: 'row wrap' }, nd, ns, btn('Reschedule', () => act('reschedule', { date: nd.value, slot: ns.value }), 'ghost'))) : h('p', { class: 'muted small' }, 'Pickup is complete. The parcel is now in delivery planning.'),
+      h('div', { class: 'pkd-hist' }, h('h4', {}, 'History'), d.events.map(e => h('div', { class: 'small', style: 'padding:4px 0;border-bottom:1px solid var(--line)' }, h('b', {}, PKL[e.status] || e.status), ' · ', dt(e.at), ' · ', e.actor, e.driverName ? ' · ' + e.driverName : '', e.reason ? ' · ' + e.reason : '', e.note ? ' · ' + e.note : '')))));
+  }
+};
+
+const VIEWS = { dashboard: dash, parcels: parcelsView, drivers: driversView, import: importView, notifications: notifView, reports: reportsView, failed: failedView, rates: ratesView, pickups: pickupsView };
 function start() { $('#login').classList.add('hide'); $('#app').classList.remove('hide'); route(); load(); connect(); }
 localStorage.getItem(KEY) ? start() : showLogin();

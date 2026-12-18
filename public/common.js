@@ -47,7 +47,7 @@ function brand(tag) {
 }
 $$('[data-brand]').forEach(el => el.replaceWith(brand(el.dataset.brand)));
 
-const LABEL = { imported: 'Manifest Imported', assigned: 'Assigned to Driver', picked_up: 'Picked Up', out_for_delivery: 'Out for Delivery', delivered: 'Delivered', failed: 'Failed Delivery' };
+const LABEL = { imported: 'Manifest Imported', assigned: 'Assigned to Driver', picked_up: 'Picked Up', out_for_delivery: 'Out for Delivery', delivered: 'Delivered', failed: 'Failed Delivery', booked: 'Booking confirmed', booked_receiver: 'Incoming parcel', pickup_confirmed: 'Pickup confirmed', pickup_done: 'Pickup done', dispatched: 'On its way', pickup_failed: 'Pickup failed', pickup_rescheduled: 'Pickup rescheduled' };
 const SICON = { imported: 'list', assigned: 'user', picked_up: 'package', out_for_delivery: 'truck', delivered: 'check', failed: 'alert' };
 const ORDER = ['imported', 'assigned', 'picked_up', 'out_for_delivery', 'delivered'];
 const badge = (s, label) => h('span', { class: 'badge ' + s }, icon(SICON[s] || 'clock', 13), label || LABEL[s] || s);
