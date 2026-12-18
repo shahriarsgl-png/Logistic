@@ -17,7 +17,9 @@
       h('div', { class: 'pkg-g' }, h('label', { class: 'mini span2' }, 'Type', type), inp('qty', '1', 'Quantity'), inp('kg', '1.0', 'Weight (kg)'), inp('l', '', 'Length (cm)'), inp('w', '', 'Width (cm)'), inp('h', '', 'Height (cm)')));
     o.qty.value = 1; o.row = row; type.value = 'small'; const s = typeSizes.small; o.l.value = s[0]; o.w.value = s[1]; o.h.value = s[2]; o.kg.value = s[3]; pk.push(o); $id('pkgs').append(row);
   }
-  pkgRow(); $id('addpkg').onclick = () => { if (pk.length >= META.maxPackages) return; pkgRow(); };
+  pkgRow();
+  { const qs = new URLSearchParams(location.search), f = qs.get('from'), t = qs.get('to'), kg = Number(qs.get('kg')); if (f) $id('oci').value = f.slice(0, 60); if (t) $id('dci').value = t.slice(0, 60); if (kg > 0 && kg <= 1000 && pk[0]) { pk[0].kg.value = kg; } }
+  $id('addpkg').onclick = () => { if (pk.length >= META.maxPackages) return; pkgRow(); };
   const rtype = () => { const dom = $id('oc').value === $id('dc').value; $id('rtype').textContent = dom ? 'Domestic shipment' : 'International shipment: customs documents will be required'; $id('rtype').className = 'route-type ' + (dom ? 'dom' : 'intl'); };
   $id('oc').onchange = $id('dc').onchange = rtype; rtype();
   $id('rf').onsubmit = async e => {

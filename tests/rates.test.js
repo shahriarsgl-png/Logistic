@@ -8,7 +8,7 @@ test('v8 rate engine: domestic, international, volumetric, bulk rules, validatio
   const base = await h.start();
   try {
     const A = await h.adminToken();
-    for (const pth of ['/', '/rates', '/services', '/domestic', '/international', '/business', '/img/ill/air.svg']) { const r = await fetch(base + pth); assert.equal(r.status, 200, pth); }
+    for (const pth of ['/', '/rates', '/services', '/domestic', '/international', '/business', '/ship', '/img/photos/hero.jpg', '/img/photos/services-hero.jpg']) { const r = await fetch(base + pth); assert.equal(r.status, 200, pth); }
     assert.ok(Array.isArray((await h.api('/api/photos')).body));
     const meta = (await h.api('/api/rates/meta')).body; assert.ok(meta.countries.length > 10 && meta.services.length >= 5 && meta.disclaimer.includes('Indicative'));
     // domestic: no login needed
