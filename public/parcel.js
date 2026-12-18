@@ -32,7 +32,38 @@ function pickupCard(d) {
   const k = d.pickup; if (!d.booking || !k) return null; const bad = k.status === 'failed', ok = k.status === 'picked_up';
   return h('div', { class: 'notice ' + (bad ? 'bad' : ok ? 'ok' : '') }, icon(ok ? 'check' : bad ? 'alert' : 'clock', 18), h('div', {}, 'Pickup: ' + k.label, h('small', {}, (k.date || '') + (k.slot ? ', ' + k.slot.replace('-', ' – ') : '') + (k.attempt > 1 ? ' (attempt ' + k.attempt + ')' : '')), bad && k.reason ? h('small', {}, 'Reason: ' + k.reason) : null, bad ? h('small', {}, 'We will contact the sender to arrange a new pickup.') : null, !ok && !bad ? h('small', {}, 'Please have the parcel ready at the pickup address.') : null));
 }
+
+const ISHORT = ['Booked', 'Collected', 'In transit', 'Customs', 'Delivered'];
+const IHEAD = { export_processing: 'Being prepared for export', departed_origin: 'Left the origin country', in_transit: 'On its way', arrived_destination: 'Arrived in the destination country', customs_clearance: 'Going through customs', customs_hold: 'Held by customs', customs_cleared: 'Cleared customs', handed_local: 'With the local delivery partner', delivery_failed: 'Delivery attempt failed', delivered: 'Delivered. Enjoy!', returned: 'Returned to the sender' };
+const ISUB = { export_processing: 'We are preparing the export paperwork.', departed_origin: 'The parcel has left the country.', in_transit: 'It is travelling to the destination country.', arrived_destination: 'Customs clearance is next.', customs_clearance: 'Customs is checking the declaration. This often takes 1 to 3 days.', customs_cleared: 'It will be handed to a local delivery partner shortly.', handed_local: 'It is out with the local delivery partner.', delivery_failed: 'The partner will try again, or contact the receiver.', delivered: 'The parcel was handed over successfully.', returned: 'The parcel is coming back to the sender.' };
+function intlCards(d) {
+  const I = d.international, C = I.customs, out = [];
+  if (I.hold) out.push(h('div', { class: 'notice bad' }, icon('alert', 18), h('div', {}, 'Held by customs: ' + (I.hold.reason || 'More information needed'), I.hold.note ? h('small', {}, '"' + I.hold.note + '"') : null, h('small', {}, 'Our team will contact the sender about what is needed. Your parcel moves on again as soon as customs is satisfied.'))));
+  out.push(h('div', { class: 'routecard' }, h('div', { class: 'rc-pt' }, icon('package', 18), h('span', {}, h('small', {}, 'From'), h('b', {}, `${I.from.city}, ${I.from.countryName}`))), h('div', { class: 'rc-line' }, d.service ? h('span', { class: 'badge' + (d.service === 'intl_exp' ? ' express' : '') }, d.service === 'intl_exp' ? 'Express' : 'Economy') : null), h('div', { class: 'rc-pt' }, icon('home', 18), h('span', {}, h('small', {}, 'To'), h('b', {}, `${I.to.city}, ${I.to.countryName}`)))));
+  if (C) out.push(h('div', { class: 'card mt2', style: 'padding:14px 16px' }, h('b', {}, 'Customs declaration'), h('div', { class: 'muted small mt' }, `${C.contentLabel}. Total value ${new Intl.NumberFormat('en', { style: 'currency', currency: C.currency }).format(C.totalValue)}.`),
+    h('ul', { class: 'mt', style: 'margin:8px 0 0;padding-left:18px' }, C.items.map(i => h('li', {}, `${i.qty} × ${i.description} (made in ${i.originCountry})`))), h('p', { class: 'muted small mt' }, C.incotermLabel + '. Duties and import taxes are set by the destination customs.')));
+  return out;
+}
+function renderIntl(d) {
+  const I = d.international, st = I.stage, picked = d.pickup && d.pickup.status === 'picked_up';
+  const reach = st === 'delivered' || st === 'returned' ? 4 : ['customs_clearance', 'customs_hold', 'customs_cleared', 'handed_local', 'delivery_failed'].includes(st) ? 3 : ['departed_origin', 'in_transit', 'arrived_destination'].includes(st) ? 2 : st === 'export_processing' || picked ? 1 : 0;
+  const end = st === 'delivered' || st === 'returned', bad = st === 'customs_hold' || st === 'delivery_failed' || st === 'returned', fillPct = 80 * reach / 4;
+  const nodes = ISHORT.map((s, i) => h('div', { class: 'rt-node' + (i <= reach ? ' done' : '') + (i === reach && bad ? ' bad' : '') + (i === reach && !end && !bad ? ' cur' : '') }, h('i', {}, i <= reach ? icon(i === reach && bad ? 'x' : 'check', 15) : null), s === 'Delivered' && st === 'returned' ? 'Returned' : s));
+  const head = st ? IHEAD[st] : picked ? 'Collected, awaiting export processing' : d.statusLabel, sub = st ? ISUB[st] : picked ? 'We will start the export processing shortly.' : 'Your booking is confirmed. Export starts after the pickup.';
+  const rows = [['Service', d.service === 'intl_exp' ? 'International Express' : 'International Economy'], ['Parcel', d.description || '-'], ['Estimated delivery', d.estimate || '-'], ['Recipient', d.recipient], ['Latest update', d.updatedAt ? dt(d.updatedAt) : '-']];
+  fill($('#box'),
+    h('div', { class: 'thero' }, h('div', { class: 'tn' }, 'Tracking number'), h('div', { class: 'tnum mono' }, d.trackingNumber), h('div', { class: 'status-ic ' + (st === 'delivered' ? 'delivered' : bad ? 'failed' : picked || st ? 'out_for_delivery' : 'imported') }, icon(st === 'delivered' ? 'check' : bad ? 'alert' : 'package', 38)), h('h2', {}, head), h('p', { class: 'muted mt' }, sub)),
+    h('div', { class: 'rt', role: 'img', 'aria-label': 'Progress: ' + d.statusLabel }, h('div', { class: 'fillbar', style: `width:${fillPct}%` }), !end ? h('div', { class: 'rt-truck', style: `left:${10 + fillPct}%` }, icon('truck', 28)) : null, nodes),
+    ...intlCards(d), pickupCard(d), helpCard(d), rateCard(d), prefCard(d),
+    h('h4', { class: 'muted mt2 small', style: 'text-transform:uppercase;letter-spacing:.07em' }, 'Shipment details'), h('dl', { class: 'info mt' }, rows.map(r => [h('dt', {}, r[0]), h('dd', {}, r[1])])),
+    h('h4', { class: 'muted mt2 small', style: 'text-transform:uppercase;letter-spacing:.07em' }, 'Shipment progress'),
+    h('ul', { class: 'tl mt' }, d.timeline.map((t, i) => h('li', { class: t.status + (i === d.timeline.length - 1 ? ' now' : '') }, t.label, h('small', {}, dt(t.at)), t.reason ? h('small', {}, 'Reason: ' + t.reason) : null, t.note ? h('small', {}, '"' + t.note + '"') : null))),
+    h('p', { class: 'muted small mt2' }, 'Milestones are entered by our operations team and may appear a few hours after the event.'));
+  document.title = d.trackingNumber + ' · ' + d.statusLabel; if (prev && prev !== 'delivered' && d.status === 'delivered') confetti(); prev = d.status;
+}
+
 function render(d) {
+  if (d.international) return renderIntl(d);
   const st = d.status, failed = st === 'failed', idx = STAGES.indexOf(failed ? 'out_for_delivery' : st) + (st === 'delivered' ? 0 : 0), end = failed || st === 'delivered';
   const reach = st === 'delivered' ? 4 : failed ? 4 : idx, fillPct = 80 * reach / 4;
   const nodes = STAGES.map((s, i) => h('div', { class: 'rt-node' + (i <= reach ? ' done' : '') + (i === 4 && failed ? ' bad' : '') + (i === reach && !end ? ' cur' : '') },

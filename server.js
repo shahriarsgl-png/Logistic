@@ -8,6 +8,7 @@ const seed = require('./lib/seed');
 const auth = require('./lib/auth');
 const rates = require('./lib/rates');
 const bookings = require('./lib/bookings');
+const intl = require('./lib/international');
 const { STATUSES, LABEL, FAIL_REASONS } = require('./lib/status');
 const { dateStr } = require('./lib/time');
 
@@ -123,6 +124,9 @@ function createApp() {
   app.put('/api/admin/rates/settings', admin, ah(async (req, res) => res.json(await rates.saveSettings(actor(req), req.body))));
   app.put('/api/admin/rates/services/:code', admin, ah(async (req, res) => res.json(await rates.saveService(actor(req), String(req.params.code).slice(0, 30), req.body))));
   app.put('/api/admin/rates/countries/:code', admin, ah(async (req, res) => res.json(await rates.saveCountry(actor(req), String(req.params.code).toUpperCase().slice(0, 2), req.body))));
+  app.get('/api/intl/meta', (req, res) => res.json({ contentTypes: intl.CONTENT_TYPES, incoterms: intl.INCOTERMS, restricted: ['Weapons, firearms and ammunition', 'Explosives, fireworks and flammable liquids or aerosols', 'Loose or damaged lithium batteries', 'Illegal drugs and controlled substances', 'Cash, banknotes and counterfeit goods', 'Live animals and human remains', 'Radioactive, toxic or poisonous materials'] }));
+  app.get('/api/admin/international', admin, ah(async (req, res) => res.json(await intl.list({ stage: req.query.stage }))));
+  app.post('/api/admin/parcels/:id/milestone', admin, ah(async (req, res) => res.json(await intl.milestone(parseInt(req.params.id, 10) || 0, req.body, actor(req), baseUrl(req)))));
   app.get('/api/admin/pickups', admin, ah(async (req, res) => res.json(await bookings.listPickups({ status: req.query.status, date: req.query.date }))));
   app.get('/api/admin/pickups/:id', admin, ah(async (req, res) => res.json(await bookings.pickupDetail(parseInt(req.params.id, 10) || 0))));
   app.post('/api/admin/pickups/:id/action', admin, ah(async (req, res) => res.json(await bookings.pickupAction(parseInt(req.params.id, 10) || 0, req.body, actor(req), baseUrl(req)))));

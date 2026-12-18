@@ -3,7 +3,7 @@ const KEY = 'sr_admin_token';
 const S = { route: 'dashboard', data: null, scope: localStorage.getItem('sr_scope') || 'all', lastOk: 0, es: null, t: null, layer: null, layerId: null, sel: new Set(), f: { q: '', status: '', driver: '', delayed: false, all: true }, nf: { channel: '', status: '', q: '', all: true }, report: null, photos: {}, ff: { all: true }, sort: { k: '', dir: 1 }, unreadOnly: false };
 const api = makeApi(KEY, () => showLogin());
 const isFinal = p => p.status === 'delivered' || p.status === 'failed';
-const ROUTES = [['dashboard', 'Dashboard', 'grid'], ['parcels', 'Parcels', 'package'], ['failed', 'Failed Deliveries', 'alert'], ['drivers', 'Drivers', 'users'], ['import', 'Manifest Import', 'upload'], ['notifications', 'Notifications', 'bell'], ['pickups', 'Pickups', 'truck'], ['rates', 'Rates & Services', 'tag'], ['reports', 'Daily Reports', 'chart']];
+const ROUTES = [['dashboard', 'Dashboard', 'grid'], ['parcels', 'Parcels', 'package'], ['failed', 'Failed Deliveries', 'alert'], ['drivers', 'Drivers', 'users'], ['import', 'Manifest Import', 'upload'], ['notifications', 'Notifications', 'bell'], ['pickups', 'Pickups', 'truck'], ['international', 'International', 'globe'], ['rates', 'Rates & Services', 'tag'], ['reports', 'Daily Reports', 'chart']];
 $('#menu').append(icon('menu')); $('#menu').onclick = () => { const o = document.body.classList.toggle('navopen'); $('.side').style.top = document.querySelector('.appbar').getBoundingClientRect().bottom + 'px'; $('#menu').setAttribute('aria-expanded', o); };
 $('#main').addEventListener('click', () => document.body.classList.remove('navopen'));
 $('#refresh').append(icon('refresh')); $('#out').append(icon('logout')); $('#scope').value = S.scope;
@@ -38,7 +38,7 @@ setInterval(tick, 1000); setInterval(() => { if (!$('#app').classList.contains('
 // ---------- navigation ----------
 function drawNav() {
   const late = S.data ? S.data.parcels.filter(p => p.delayed).length : 0, failedN = S.data ? S.data.parcels.filter(p => p.status === 'failed').length : 0;
-  fill($('#nav'), ROUTES.map(([k, l, i]) => h('button', { class: S.route === k ? 'on' : '', onclick: () => { location.hash = '#/' + k; } }, icon(i, 19), l, k === 'parcels' && late ? h('span', { class: 'cnt', title: 'Delayed parcels' }, late) : null, k === 'pickups' && S.data && S.data.pickupsOpen ? h('span', { class: 'cnt', title: 'Pickups waiting for confirmation' }, S.data.pickupsOpen) : null, k === 'failed' && failedN ? h('span', { class: 'cnt bad', title: 'Failed deliveries' }, failedN) : null, k === 'notifications' && S.data && S.data.unread ? h('span', { class: 'cnt', title: 'Unread notifications' }, S.data.unread > 99 ? '99+' : S.data.unread) : null)));
+  fill($('#nav'), ROUTES.map(([k, l, i]) => h('button', { class: S.route === k ? 'on' : '', onclick: () => { location.hash = '#/' + k; } }, icon(i, 19), l, k === 'parcels' && late ? h('span', { class: 'cnt', title: 'Delayed parcels' }, late) : null, k === 'pickups' && S.data && S.data.pickupsOpen ? h('span', { class: 'cnt', title: 'Pickups waiting for confirmation' }, S.data.pickupsOpen) : null, k === 'international' && S.data && S.data.intlHold ? h('span', { class: 'cnt bad', title: 'Shipments held by customs' }, S.data.intlHold) : null, k === 'failed' && failedN ? h('span', { class: 'cnt bad', title: 'Failed deliveries' }, failedN) : null, k === 'notifications' && S.data && S.data.unread ? h('span', { class: 'cnt', title: 'Unread notifications' }, S.data.unread > 99 ? '99+' : S.data.unread) : null)));
 }
 function route() {
   const r = (location.hash.replace(/^#\//, '') || 'dashboard'); S.route = VIEWS[r] ? r : 'dashboard'; S.sig = null; drawNav(); document.body.classList.remove('navopen'); S.skel = !S.data; if (S.skel) fill($('#main'), skeleton()); else VIEWS[S.route].mount(); if (S.data) VIEWS[S.route].update(); if ((S.route === 'parcels' && S.f.all) || (S.route === 'failed' && S.ff.all)) load();
@@ -394,6 +394,35 @@ const pickupsView = {
   }
 };
 
-const VIEWS = { dashboard: dash, parcels: parcelsView, drivers: driversView, import: importView, notifications: notifView, reports: reportsView, failed: failedView, rates: ratesView, pickups: pickupsView };
+// ---------- international ----------
+let iw = {};
+const IMS = { customs_hold: 'failed', delivery_failed: 'failed', returned: 'failed', delivered: 'delivered' };
+const intlBadge = x => h('span', { class: 'badge ' + (IMS[x.stage] || (x.stage ? 'out_for_delivery' : 'imported')) }, icon(x.stage === 'customs_hold' || x.stage === 'delivery_failed' ? 'alert' : x.stage === 'delivered' ? 'check' : 'clock', 13), x.stageLabel);
+const intlView = {
+  mount() { iw = { f: iw.f || 'all', open: iw.open || null, last: '' }; iw.sel = h('select', { 'aria-label': 'Filter', onchange: e => { iw.f = e.target.value; intlView.update(true); } }, [['all', 'All shipments'], ['hold', 'Held by customs'], ['waiting', 'Waiting for pickup or export'], ['transit', 'In progress'], ['done', 'Delivered or returned']].map(([v, l]) => h('option', { value: v }, l))); iw.sel.value = iw.f; iw.box = h('div');
+    fill($('#main'), head('International', 'Export shipments from customer bookings. Update each milestone as the parcel moves. Customers see these steps on their tracking page, so enter them as they happen.'), h('div', { class: 'filters' }, iw.sel), iw.box); },
+  async update(force) {
+    let r; try { r = await api('/api/admin/international?stage=' + iw.f); } catch { return; }
+    const sig = JSON.stringify(r); if (!force && sig === iw.last) return; iw.last = sig; iw.r = r; intlView.draw();
+  },
+  draw() {
+    const r = iw.r, c = r.counts, K = [['failed', 'Held by customs', c.hold, 'alert'], ['imported', 'Waiting', c.waiting, 'clock'], ['out_for_delivery', 'In progress', c.transit, 'truck'], ['delivered', 'Delivered or returned', c.done, 'check']];
+    const rows = r.shipments.map(x => [h('tr', { class: 'clickrow' + (iw.open === x.id ? ' open' : ''), onclick: () => { iw.open = iw.open === x.id ? null : x.id; intlView.draw(); } }, h('td', {}, h('b', { class: 'mono' }, x.tracking)), h('td', {}, x.from, h('span', { class: 'meta' }, '→ ' + x.to)), h('td', {}, x.sender, h('span', { class: 'meta' }, x.recipient)), h('td', {}, x.service === 'intl_exp' ? 'Express' : 'Economy', h('span', { class: 'meta' }, x.ctype || '')), h('td', {}, x.declared != null ? x.declared + ' ' + (x.currency || '') : '-'), h('td', {}, intlBadge(x))), iw.open === x.id ? h('tr', { class: 'detailrow' }, h('td', { colspan: 6 }, h('div', { id: 'ivd' + x.id }, 'Loading…'))) : null]);
+    fill(iw.box, h('div', { class: 'kpis' }, K.map(([cl, l, n, ic]) => h('div', { class: 'kpi ' + cl }, icon(ic, 20), h('b', {}, n || 0), h('span', {}, l)))),
+      h('div', { class: 'mt2' }, card(`International shipments (${r.shipments.length})`, 'globe', r.shipments.length ? h('div', { class: 'tablewrap' }, h('table', { class: 'tbl' }, h('thead', {}, h('tr', {}, ['Tracking', 'Route', 'Sender and receiver', 'Service', 'Declared value', 'Stage'].map(x => h('th', {}, x)))), h('tbody', {}, rows))) : empty('globe', 'No international shipments match this filter', 'They appear here when a customer books an international shipment.'))));
+    if (iw.open) intlView.detail(iw.open);
+  },
+  async detail(id) {
+    const box = document.getElementById('ivd' + id); if (!box) return; let d; try { d = (await api('/api/admin/parcels/' + id)).international; } catch (e) { fill(box, e.message); return; }
+    if (!d) { fill(box, 'Not an international shipment'); return; }
+    const note = h('input', { placeholder: 'Note for the customer (optional)', maxlength: 300, 'aria-label': 'Note' }), reasonSel = h('select', { 'aria-label': 'Reason' }, h('option', { value: '' }, 'Reason (for holds and failed deliveries)'), [...new Set([...d.holdReasons, ...d.failReasons])].map(x => h('option', { value: x }, x)));
+    const go = async code => { try { await api('/api/admin/parcels/' + id + '/milestone', { method: 'POST', body: { code, requestId: crypto.randomUUID(), note: note.value, reason: reasonSel.value } }); toast('Milestone saved', 'ok'); intlView.update(true); load(); } catch (e) { toast(e.message, 'err'); } };
+    const C = d.customs;
+    fill(box, h('div', { class: 'pkd' }, h('div', { class: 'pkd-info' }, h('dl', { class: 'info' }, h('dt', {}, 'Route'), h('dd', {}, `${d.from.city}, ${d.from.countryName} to ${d.to.city}, ${d.to.countryName}`), h('dt', {}, 'Customs'), h('dd', {}, C ? `${C.contentLabel}, ${C.totalValue} ${C.currency}, ${C.incoterm}` : '-'), h('dt', {}, 'Items'), h('dd', {}, C ? C.items.map(i => `${i.qty} × ${i.description} (${i.originCountry}${i.hsCode ? ', HS ' + i.hsCode : ''})`).join('; ') : '-'), C && C.receiverTaxId ? [h('dt', {}, 'Receiver tax ID'), h('dd', {}, C.receiverTaxId)] : null, d.hold ? [h('dt', {}, 'Customs hold'), h('dd', {}, (d.hold.reason || '') + (d.hold.note ? ' · ' + d.hold.note : ''))] : null)),
+      h('div', { class: 'pkd-act' }, !d.collected ? h('p', { class: 'muted small' }, 'Waiting for the sender pickup to be completed in Pickups. Milestones open after that.') : d.next.length ? [h('b', { class: 'small' }, 'Next milestone'), h('div', { class: 'row wrap' }, d.next.map(n => h('button', { class: 'btn sm' + (n.code === 'customs_hold' || n.code === 'returned' || n.code === 'delivery_failed' ? ' ghost danger' : ''), onclick: e => { e.stopPropagation(); if (n.needsReason && !reasonSel.value) return toast('Choose the reason first', 'err'); go(n.code); } }, n.label))), h('div', { class: 'row wrap' }, reasonSel, note)] : h('p', { class: 'muted small' }, 'This shipment is complete.'))));
+  }
+};
+
+const VIEWS = { dashboard: dash, parcels: parcelsView, drivers: driversView, import: importView, notifications: notifView, reports: reportsView, failed: failedView, rates: ratesView, pickups: pickupsView, international: intlView };
 function start() { $('#login').classList.add('hide'); $('#app').classList.remove('hide'); route(); load(); connect(); }
 localStorage.getItem(KEY) ? start() : showLogin();
