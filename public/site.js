@@ -27,6 +27,8 @@
   });
   fetch('/api/photos').then(r => r.json()).then(list => {
     const have = new Map(list.map(f => [f.replace(/\.[^.]+$/, ''), f]));
-    slots.forEach(el => { const f = el.dataset.photo && have.get(el.dataset.photo); if (!f) return; const p = new Image(); p.className = 'photo'; p.alt = el.dataset.alt || ''; p.decoding = 'async'; if (!el.hasAttribute('data-eager')) p.loading = 'lazy'; p.onload = () => el.append(p); p.src = '/img/photos/' + f; });
+    const load = (el, f) => { const p = new Image(); p.className = 'photo'; p.alt = el.dataset.alt || ''; p.decoding = 'async'; p.onload = () => el.append(p); p.src = '/img/photos/' + f; };
+    const io = 'IntersectionObserver' in window ? new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { io.unobserve(e.target); load(e.target, e.target._photo); } }), { rootMargin: '300px' }) : null;
+    slots.forEach(el => { const f = el.dataset.photo && have.get(el.dataset.photo); if (!f) return; if (el.hasAttribute('data-eager') || !io) load(el, f); else { el._photo = f; io.observe(el); } });
   }).catch(() => {});
 })();
