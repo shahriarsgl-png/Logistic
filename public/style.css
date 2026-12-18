@@ -444,3 +444,6 @@ body.home .roles{max-width:1180px;margin:0 auto;padding:30px 20px 0}
 .inv-brand{font-weight:800;font-size:26px;color:var(--navy);letter-spacing:-.02em;line-height:1}.inv-brand small{display:block;font-size:11px;letter-spacing:.3em;color:var(--orange);margin-top:4px}
 .invoice-page .topnav{background:#102F60!important}
 .pkd-act{align-content:start}
+.authcard .logo{width:128px;height:auto;max-height:none;object-fit:contain;border-radius:0;box-shadow:none;aspect-ratio:560/728;margin:0 auto 10px}
+.authcard .logo{border-radius:18px;box-shadow:0 8px 22px rgba(10,34,80,.28)}
+.authcard .logo{border-radius:0;box-shadow:none;width:120px;aspect-ratio:518/704}
