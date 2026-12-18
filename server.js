@@ -78,7 +78,7 @@ function createApp() {
     res.json({ token: await svc.lookup((req.body || {}).tracking, (req.body || {}).phone4) });
   }));
   // Lists real photos dropped into public/img/photos so the pages only request files that exist (no 404s).
-  app.get('/api/photos', (req, res) => { let list = []; try { list = require('fs').readdirSync(path.join(__dirname, 'public', 'img', 'photos')).filter(f => /\.(jpe?g|webp|png)$/i.test(f)); } catch { /* folder missing */ } res.set('Cache-Control', 'public, max-age=300').json(list); });
+  app.get('/api/photos', (req, res) => { let list = []; try { list = require('fs').readdirSync(path.join(__dirname, 'public', 'img', 'photos')).filter(f => /\.(jpe?g|webp|png)$/i.test(f)); } catch { /* folder missing */ } res.set('Cache-Control', 'no-cache').json(list); });
   app.get('/api/public-stats', ah(async (req, res) => res.json(await svc.publicStats())));
   const quoteLimit = auth.limiter(60, 10 * 60 * 1000);
   app.get('/api/rates/meta', ah(async (req, res) => res.json(await rates.publicMeta())));
