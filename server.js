@@ -12,6 +12,7 @@ const intl = require('./lib/international');
 const bulk = require('./lib/bulk');
 const staff = require('./lib/staff');
 const portal = require('./lib/portal');
+const location = require('./lib/location');
 const customers = require('./lib/customers');
 const { STATUSES, LABEL, FAIL_REASONS } = require('./lib/status');
 const { dateStr } = require('./lib/time');
@@ -32,8 +33,8 @@ function createApp() {
 
   app.use((req, res, next) => {
     res.set({ 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer', 'Cross-Origin-Opener-Policy': 'same-origin',
-      'Permissions-Policy': 'camera=(self), microphone=(), geolocation=()',
-      'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'" });
+      'Permissions-Policy': 'camera=(self), microphone=(), geolocation=(self)',
+      'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tile.openstreetmap.org; connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'" });
     if (req.secure) res.set('Strict-Transport-Security', 'max-age=15552000');
     if (req.path.startsWith('/api/')) res.set('Cache-Control', 'no-store');
     next();
@@ -189,6 +190,9 @@ function createApp() {
   const portalAuth = (req, res, next) => { const t = auth.verify(auth.bearerOf(req)); if (t && t.r === 'driver') { req.user = t; return next(); } return admin(req, res, next); };
   app.get('/api/portal/orders', portalAuth, ah(async (req, res) => res.json({ name: req.user.n, ...(await portal.orders(req.user.r === 'driver' ? 'driver' : 'admin', req.user.d)) })));
   app.get('/api/portal/proofs/:id', portalAuth, ah(async (req, res) => { const r = await portal.proof(parseInt(req.params.id, 10) || 0, req.user.r === 'driver' ? 'driver' : 'admin', req.user.d); res.set({ 'Content-Type': r.mime, 'Content-Disposition': 'inline', 'Cache-Control': 'private, max-age=300' }).send(r.data); }));
+  // Live location: the driver opts in on the driver app; only the latest point is stored.
+  const locLimit = (() => { const m = new Map(); return (req, res, next) => { const k = req.user.d, t = Date.now(), v = (m.get(k) || []).filter(x => t - x < 60000); if (v.length >= 12) return res.status(429).json({ error: 'Too many location updates' }); v.push(t); m.set(k, v); next(); }; })();
+  app.post('/api/driver/location', driver, locLimit, ah(async (req, res) => res.json(req.body && req.body.stop ? await location.clear(req.user.d) : await location.set(req.user.d, req.body))));
   app.get('/api/driver/pickups', driver, ah(async (req, res) => res.json({ failReasons: bookings.FAIL_REASONS, pickups: await bookings.driverPickups(req.user.d) })));
   app.post('/api/driver/pickups/:id', driver, ah(async (req, res) => res.json(await bookings.driverPickupAction(me(req), parseInt(req.params.id, 10) || 0, req.body, baseUrl(req)))));
   app.post('/api/driver/events', driver, ah(async (req, res) => res.json(await svc.driverEvent(me(req), req.body, baseUrl(req)))));

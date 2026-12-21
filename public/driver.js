@@ -18,7 +18,7 @@ $('#lf').onsubmit = async e => {
   try { const r = await api('/api/auth/login', { method: 'POST', body: { role: 'driver', driverId: $('#who').value, pin: $('#pin').value } }); if (LS('sr_dname') !== r.name) { parcels = []; queue = []; SV('sr_dparcels', []); SV('sr_dqueue', []); } SV('sr_dname', r.name); localStorage.setItem(TK, r.token); $('#pin').value = ''; showApp(); }
   catch (x) { $('#lerr').textContent = x.offline ? 'No connection. Please try again.' : x.message; }
 };
-$('#out').onclick = () => { if (queue.length && !confirm(queue.length + ' update(s) are not sent yet and will be lost if you sign out. Sign out anyway?')) return; showLogin(); };
+$('#out').onclick = () => { if (queue.length && !confirm(queue.length + ' update(s) are not sent yet and will be lost if you sign out. Sign out anyway?')) return; if (typeof geoStop === 'function') geoStop(true); showLogin(); };
 
 // ---------- data ----------
 async function refresh(manual) {
@@ -38,11 +38,31 @@ function ring(done, total) {
   el.innerHTML = `<svg width="96" height="96" viewBox="0 0 96 96" aria-hidden="true"><circle cx="48" cy="48" r="40" fill="none" stroke="var(--line)" stroke-width="9"/><circle cx="48" cy="48" r="40" fill="none" stroke="var(--teal)" stroke-width="9" stroke-linecap="round" stroke-dasharray="${C.toFixed(1)}" stroke-dashoffset="${off.toFixed(1)}" style="transition:stroke-dashoffset .6s"/></svg>`;
   el.append(h('div', { class: 'rv' }, String(done), h('small', {}, 'of ' + total))); return el;
 }
+// ---------- live location (opt-in; sent only while a parcel is out for delivery) ----------
+let sharing = LS('sr_dshare') === true, watchId = null, lastSent = 0, geoMsg = '';
+const sendLoc = body => api('/api/driver/location', { method: 'POST', body }).catch(() => {});
+function geoStop(clear) { if (watchId != null) { navigator.geolocation.clearWatch(watchId); watchId = null; } if (clear) sendLoc({ stop: true }); }
+function geoSync(out) {
+  if (!('geolocation' in navigator)) { geoMsg = 'This device cannot share location.'; return; }
+  if (sharing && out && watchId == null) {
+    geoMsg = 'Waiting for GPS…';
+    watchId = navigator.geolocation.watchPosition(pos => {
+      geoMsg = 'Sharing your location with customers whose parcel is out for delivery.'; const n = Date.now();
+      if (n - lastSent >= 15000 && navigator.onLine) { lastSent = n; sendLoc({ lat: pos.coords.latitude, lng: pos.coords.longitude, accuracy: pos.coords.accuracy }); }
+      const g = $('#geo small'); if (g) g.textContent = geoMsg;
+    }, err => { geoMsg = err.code === 1 ? 'Location permission was denied. Allow it in your browser settings.' : 'Could not get your location.'; if (err.code === 1) { sharing = false; SV('sr_dshare', false); geoStop(false); } renderGeo(out); }, { enableHighAccuracy: true, maximumAge: 10000, timeout: 30000 });
+  } else if ((!sharing || !out) && watchId != null) geoStop(true);
+}
+function renderGeo(out) {
+  fill($('#geo'), h('button', { class: 'btn ' + (sharing ? 'teal' : 'ghost'), onclick: () => { sharing = !sharing; SV('sr_dshare', sharing); if (!sharing) { geoMsg = ''; geoStop(true); } render(); } }, icon('pin', 17), sharing ? 'Sharing live location (tap to stop)' : 'Share my live location'),
+    h('small', { class: 'muted', style: 'display:block;margin-top:6px' }, sharing ? (out ? geoMsg : 'Will start sharing when you start your route.') : 'Optional. Customers see a map only while their parcel is out for delivery.'));
+}
 function render() {
   const all = effective(), todo = all.filter(p => !isFinal(p.status)), done = all.filter(p => isFinal(p.status)), n = s => all.filter(p => p.status === s).length;
   $('#ring').replaceWith(Object.assign(ring(done.length, all.length), { id: 'ring' })); $('#hello').textContent = 'Hi ' + (LS('sr_dname') || 'driver').split(' ')[0] + ', here is your route';
   fill($('#mini'), [[n('delivered'), 'delivered'], [n('failed'), 'failed'], [todo.length, 'to do']].map(([v, l]) => h('span', {}, h('b', {}, v), l)));
   const a = n('assigned'), pk = n('picked_up');
+  { const out = n('out_for_delivery') > 0; geoSync(out); renderGeo(out); }
   fill($('#bulk'), a ? h('button', { class: 'btn', onclick: () => bulk('assigned', 'picked_up') }, icon('package', 17), `Pick up all (${a})`) : null, pk ? h('button', { class: 'btn teal', onclick: () => bulk('picked_up', 'out_for_delivery') }, icon('play', 17), `Start route (${pk})`) : null, h('button', { class: 'btn ghost', onclick: () => refresh(true) }, icon('refresh', 17), 'Refresh'));
   const openPk = pks.filter(k => k.status === 'assigned' || k.status === 'enroute').length;
   fill($('#tabs'), [['pk', `Pickups (${openPk})`], ['todo', `Deliveries (${todo.length})`], ['done', `Done (${done.length})`]].map(([k, l]) => h('button', { class: tab === k ? 'on' : '', onclick: () => { tab = k; tabSet = true; render(); } }, l)));

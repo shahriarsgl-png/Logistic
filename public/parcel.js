@@ -28,6 +28,21 @@ function prefCard(d) {
   sel.value = d.notifyPref || 'both';
   return h('div', { class: 'card mt2', style: 'padding:14px 16px' }, h('label', { class: 'lbl', for: 'np' }, 'Send me updates by'), (sel.id = 'np', sel));
 }
+// Live map: a small slippy map built from OpenStreetMap tiles (no map library). Shown only while out for delivery and the driver shares a location.
+function liveCard(d) {
+  if (d.status !== 'out_for_delivery' || d.international) return null;
+  if (!d.live) return h('div', { class: 'notice' }, icon('pin', 18), h('div', {}, 'Live location', h('small', {}, 'The map appears here when your driver shares their location.')));
+  const Z = 16, n = 2 ** Z, L = d.live, rad = L.lat * Math.PI / 180;
+  const x = (L.lng + 180) / 360 * n, y = (1 - Math.asinh(Math.tan(rad)) / Math.PI) / 2 * n, tx = Math.floor(x) - 1, ty = Math.floor(y) - 1;
+  const tiles = []; for (let j = 0; j < 3; j++) for (let i = 0; i < 3; i++) tiles.push(h('img', { src: `https://tile.openstreetmap.org/${Z}/${tx + i}/${ty + j}.png`, alt: '', width: 256, height: 256, loading: 'lazy', referrerpolicy: 'no-referrer', style: `position:absolute;left:${i * 256}px;top:${j * 256}px` }));
+  const sheet = h('div', { style: `position:absolute;width:768px;height:768px;left:calc(50% - ${((x - tx) * 256).toFixed(1)}px);top:calc(50% - ${((y - ty) * 256).toFixed(1)}px)` }, tiles);
+  const pin = h('div', { style: 'position:absolute;left:50%;top:50%;width:22px;height:22px;margin:-11px 0 0 -11px;border-radius:50%;background:#FF8A00;border:3px solid #fff;box-shadow:0 0 0 3px rgba(16,47,96,.35),0 2px 6px rgba(0,0,0,.4)' });
+  const mins = Math.max(0, Math.round((Date.now() - L.at) / 60000));
+  return h('div', { class: 'card mt2', style: 'padding:14px 16px' }, h('b', {}, icon('truck', 16), ' Your driver is on the way'),
+    h('div', { role: 'img', 'aria-label': 'Map showing the driver\'s latest location', style: 'position:relative;overflow:hidden;height:240px;border-radius:12px;margin-top:10px;background:#e8edf3' }, sheet, pin),
+    h('div', { class: 'muted small mt' }, 'Driver location shared ' + (mins < 1 ? 'just now' : mins + ' min ago') + '. The map updates about every 15 seconds.'),
+    h('div', { class: 'muted small' }, '© OpenStreetMap contributors'));
+}
 function pickupCard(d) {
   const k = d.pickup; if (!d.booking || !k) return null; const bad = k.status === 'failed', ok = k.status === 'picked_up';
   return h('div', { class: 'notice ' + (bad ? 'bad' : ok ? 'ok' : '') }, icon(ok ? 'check' : bad ? 'alert' : 'clock', 18), h('div', {}, 'Pickup: ' + k.label, h('small', {}, (k.date || '') + (k.slot ? ', ' + k.slot.replace('-', ' – ') : '') + (k.attempt > 1 ? ' (attempt ' + k.attempt + ')' : '')), bad && k.reason ? h('small', {}, 'Reason: ' + k.reason) : null, bad ? h('small', {}, 'We will contact the sender to arrange a new pickup.') : null, !ok && !bad ? h('small', {}, 'Please have the parcel ready at the pickup address.') : null));
@@ -80,7 +95,7 @@ function render(d) {
     d.delayed && !end ? h('div', { class: 'notice' }, icon('clock', 18), h('div', {}, 'Running a little late', h('small', {}, 'Thank you for your patience. The driver is working through today\'s route.'))) : null,
     failed && d.failure ? h('div', { class: 'notice bad' }, icon('alert', 18), h('div', {}, 'Delivery failed: ' + (d.failure.reason || 'Delivery problem'), d.failure.note ? h('small', {}, '"' + d.failure.note + '"') : null, h('small', {}, 'We will contact you to arrange a new delivery.'))) : null,
     st === 'delivered' ? h('div', { class: 'notice ok' }, icon('check', 18), h('div', {}, 'Delivered' + (d.updatedAt ? ' at ' + hm(d.updatedAt) : ''), d.deliveryNote ? h('small', {}, '"' + d.deliveryNote + '"') : null, d.hasProof ? h('small', {}, 'Proof of delivery was recorded by the driver.') : null)) : null,
-    pickupCard(d), helpCard(d), rateCard(d), prefCard(d),
+    pickupCard(d), liveCard(d), helpCard(d), rateCard(d), prefCard(d),
     h('div', { class: 'routecard' }, h('div', { class: 'rc-pt' }, icon('package', 18), h('span', {}, h('small', {}, 'From'), h('b', {}, d.route && d.route.from ? d.route.from : d.shop))), h('div', { class: 'rc-line' }, d.priority === 'express' ? h('span', { class: 'badge express' }, icon('bolt', 12), 'Express') : null), h('div', { class: 'rc-pt' }, icon('home', 18), h('span', {}, h('small', {}, 'To'), h('b', {}, d.route && d.route.to ? d.route.to : 'Your address')))),
     h('h4', { class: 'muted mt2 small', style: 'text-transform:uppercase;letter-spacing:.07em' }, 'Parcel details'), h('dl', { class: 'info mt' }, rows.map(r => [h('dt', {}, r[0]), h('dd', {}, r[1])])),
     h('h4', { class: 'muted mt2 small', style: 'text-transform:uppercase;letter-spacing:.07em' }, 'Delivery progress'),
