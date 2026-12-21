@@ -184,6 +184,8 @@ function createApp() {
   const driver = auth.need('driver');
   const me = req => ({ id: req.user.d, name: req.user.n });
   app.get('/api/driver/parcels', driver, ah(async (req, res) => res.json({ now: Date.now(), today: dateStr(), driver: req.user.n, failReasons: FAIL_REASONS, parcels: await svc.driverParcels(req.user.d, dateOf(req.query.date) === 'all' ? dateStr() : dateOf(req.query.date)) })));
+  app.get('/api/driver/pickups', driver, ah(async (req, res) => res.json({ failReasons: bookings.FAIL_REASONS, pickups: await bookings.driverPickups(req.user.d) })));
+  app.post('/api/driver/pickups/:id', driver, ah(async (req, res) => res.json(await bookings.driverPickupAction(me(req), parseInt(req.params.id, 10) || 0, req.body, baseUrl(req)))));
   app.post('/api/driver/events', driver, ah(async (req, res) => res.json(await svc.driverEvent(me(req), req.body, baseUrl(req)))));
 
   // ----- pages -----

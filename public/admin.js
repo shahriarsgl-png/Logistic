@@ -49,6 +49,7 @@ window.addEventListener('hashchange', route);
 const head = (title, sub, ...right) => h('div', { class: 'pagehead' }, h('div', {}, h('h2', {}, title), h('p', {}, sub)), h('span', { class: 'sp' }), right);
 const card = (title, ic, ...body) => h('div', { class: 'card' }, title ? h('h3', { class: 't' }, ic ? icon(ic, 18) : null, title) : null, body);
 const empty = (ic, t, s) => h('div', { class: 'empty' }, icon(ic, 34), h('b', {}, t), s || '');
+// Note for staff: booked parcels join the Parcels list only after the driver marks the pickup as collected.
 const goParcels = (status) => { S.f.status = status || ''; S.f.q = ''; S.f.driver = ''; S.f.delayed = false; location.hash = '#/parcels'; if (S.route === 'parcels') { VIEWS.parcels.mount(); VIEWS.parcels.update(); } };
 const sampleTag = p => (p.isSample ? h('span', { class: 'tag sample' }, 'SAMPLE') : null);
 function strip(list) { return h('div', { class: 'strip' }, list.length ? list.map(p => h('button', { class: `sd ${p.status}` + (isFinal(p) ? ' fill' : '') + (p.delayed ? ' late' : ''), title: `${p.trackingNumber} · ${p.recipient} · ${LABEL[p.status]}`, 'aria-label': p.trackingNumber + ' ' + LABEL[p.status], onclick: () => openParcel(p.id) })) : h('span', { class: 'muted small' }, 'No stops')); }
@@ -162,10 +163,13 @@ const parcelsView = {
     pv.delayed = h('input', { type: 'checkbox', onchange: e => { f.delayed = e.target.checked; parcelsView.update(); } });
     pv.all = h('input', { type: 'checkbox', onchange: e => { f.all = e.target.checked; load(); } });
     pv.status.value = f.status; pv.delayed.checked = f.delayed; pv.all.checked = f.all;
-    pv.bulk = h('div', { class: 'hide' }); pv.table = h('div', { class: 'tablewrap' });
-    fill($('#main'), head('Parcel management', 'Search, filter, assign drivers and open any parcel for full details'), h('div', { class: 'toolbar' }, h('div', { class: 'searchbox' }, icon('search', 17), pv.q), pv.status, pv.driver, h('label', { class: 'chk' }, pv.delayed, 'Delayed only'), h('label', { class: 'chk' }, pv.all, 'All dates')), pv.bulk, pv.table);
+    pv.bulk = h('div', { class: 'hide' }); pv.wait = h('div'); pv.table = h('div', { class: 'tablewrap' });
+    fill($('#main'), head('Parcel management', 'Search, filter, assign drivers and open any parcel for full details. New customer bookings are listed first as awaiting pickup, and join the main list after the driver collects them.'), h('div', { class: 'toolbar' }, h('div', { class: 'searchbox' }, icon('search', 17), pv.q), pv.status, pv.driver, h('label', { class: 'chk' }, pv.delayed, 'Delayed only'), h('label', { class: 'chk' }, pv.all, 'All dates')), pv.wait, pv.bulk, pv.table);
   },
   update() {
+    const aw = (S.data.awaiting || []);
+    fill(pv.wait, aw.length ? h('div', { class: 'card mt', style: 'padding:0;overflow:hidden' }, h('div', { style: 'padding:12px 16px;display:flex;align-items:center;gap:10px;background:var(--warn-bg,#FFF4E0)' }, icon('clock', 18), h('b', { style: 'flex:1' }, `New bookings awaiting pickup (${aw.length})`), h('a', { class: 'btn ghost sm', href: '#/pickups' }, 'Open Pickups')),
+      h('div', { class: 'tablewrap' }, h('table', {}, h('thead', {}, h('tr', {}, ['Tracking', 'Sender', 'Recipient', 'Booked', 'Pickup', 'Driver', 'Status'].map(x => h('th', {}, x)))), h('tbody', {}, aw.map(a => h('tr', { class: 'clickrow', onclick: () => { location.hash = '#/pickups'; } }, h('td', {}, h('b', { class: 'mono' }, a.trackingNumber)), h('td', {}, a.sender || '-'), h('td', {}, a.recipient), h('td', {}, dshort(a.bookedAt)), h('td', {}, a.pickupDate + ' · ' + a.slot), h('td', {}, a.driver || h('span', { class: 'muted' }, 'Not assigned')), h('td', {}, h('span', { class: 'badge assigned' }, a.pickupLabel)))))))) : null);
     const f = S.f, P = S.data.parcels, D = S.data.drivers.filter(d => d.active);
     const cur = pv.driver.value || f.driver; fill(pv.driver, h('option', { value: '' }, 'All drivers'), h('option', { value: 'none' }, 'Unassigned'), D.map(d => h('option', { value: d.id }, d.name))); pv.driver.value = cur;
     const q = f.q.trim().toLowerCase();

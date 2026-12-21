@@ -3,7 +3,7 @@ const TK = 'sr_dtoken', LS = k => { try { return JSON.parse(localStorage.getItem
 const NEXT = { assigned: ['picked_up'], picked_up: ['out_for_delivery'], out_for_delivery: ['delivered', 'failed'] };
 const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : 'e' + Date.now().toString(36) + Math.random().toString(36).slice(2, 12));
 const api = makeApi(TK, null);
-let parcels = LS('sr_dparcels') || [], queue = LS('sr_dqueue') || [], reasons = ['Customer unavailable', 'Incorrect address', 'Customer refused parcel', 'Unable to access location', 'Other'], tab = 'todo', flushing = false, retryT = null, backoff = 5000, acks = [];
+let parcels = LS('sr_dparcels') || [], queue = LS('sr_dqueue') || [], reasons = ['Customer unavailable', 'Incorrect address', 'Customer refused parcel', 'Unable to access location', 'Other'], tabSet = false, pks = LS('sr_dpickups') || [], pkReasons = ['Sender not available', 'Parcel not ready', 'Wrong or incomplete address', 'Cannot access the location', 'Other'], tab = 'todo', flushing = false, retryT = null, backoff = 5000, acks = [];
 const isFinal = s => s === 'delivered' || s === 'failed';
 $('#out').append(icon('logout')); if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
 
@@ -22,7 +22,7 @@ $('#out').onclick = () => { if (queue.length && !confirm(queue.length + ' update
 
 // ---------- data ----------
 async function refresh(manual) {
-  try { const r = await api('/api/driver/parcels'); parcels = r.parcels; reasons = r.failReasons || reasons; SV('sr_dparcels', parcels); setNet(true); render(); if (manual) toast('Up to date', 'ok', 1400); }
+  try { const r = await api('/api/driver/parcels'); parcels = r.parcels; reasons = r.failReasons || reasons; SV('sr_dparcels', parcels); setNet(true); try { const k = await api('/api/driver/pickups'); pks = k.pickups; pkReasons = k.failReasons || pkReasons; SV('sr_dpickups', pks); if (!tabSet && pks.some(k => k.status === 'assigned' || k.status === 'enroute')) tab = 'pk'; } catch (e2) { if (e2.status === 401) throw e2; } render(); if (manual) toast('Up to date', 'ok', 1400); }
   catch (e) { if (e.status === 401) return showLogin(); setNet(false); if (manual) toast('Offline: showing your saved list'); }
 }
 function setNet(on) {
@@ -44,8 +44,10 @@ function render() {
   fill($('#mini'), [[n('delivered'), 'delivered'], [n('failed'), 'failed'], [todo.length, 'to do']].map(([v, l]) => h('span', {}, h('b', {}, v), l)));
   const a = n('assigned'), pk = n('picked_up');
   fill($('#bulk'), a ? h('button', { class: 'btn', onclick: () => bulk('assigned', 'picked_up') }, icon('package', 17), `Pick up all (${a})`) : null, pk ? h('button', { class: 'btn teal', onclick: () => bulk('picked_up', 'out_for_delivery') }, icon('play', 17), `Start route (${pk})`) : null, h('button', { class: 'btn ghost', onclick: () => refresh(true) }, icon('refresh', 17), 'Refresh'));
-  fill($('#tabs'), [['todo', `To do (${todo.length})`], ['done', `Done (${done.length})`]].map(([k, l]) => h('button', { class: tab === k ? 'on' : '', onclick: () => { tab = k; render(); } }, l)));
+  const openPk = pks.filter(k => k.status === 'assigned' || k.status === 'enroute').length;
+  fill($('#tabs'), [['pk', `Pickups (${openPk})`], ['todo', `Deliveries (${todo.length})`], ['done', `Done (${done.length})`]].map(([k, l]) => h('button', { class: tab === k ? 'on' : '', onclick: () => { tab = k; tabSet = true; render(); } }, l)));
   const q = $('#q'); q.classList.toggle('hide', !queue.length); q.textContent = queue.length + ' waiting to send';
+  if (tab === 'pk') return fill($('#list'), pks.length ? pks.map(pkCard) : h('div', { class: 'card empty' }, icon('package', 36), h('b', {}, 'No pickups assigned'), 'When the dispatcher assigns you a customer pickup, it shows here. Tap Refresh to check.'));
   const list = (tab === 'todo' ? todo : done.sort((x, y) => y.statusAt - x.statusAt));
   fill($('#list'), list.length ? list.map((p, i) => card(p, tab === 'todo' && i === 0)) : h('div', { class: 'card empty' }, icon(all.length ? 'check' : 'package', 36), h('b', {}, !all.length ? 'No parcels assigned yet' : tab === 'todo' ? 'All stops completed. Great work!' : 'Nothing completed yet'), !all.length ? 'Tap refresh when the dispatcher has assigned your route.' : ''));
 }
@@ -62,6 +64,30 @@ function card(p, next) {
     h('div', { class: 'links' }, h('a', { class: 'btn ghost sm', href: 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(p.address), target: '_blank', rel: 'noopener' }, icon('nav', 15), 'Navigate'), p.phone ? h('a', { class: 'btn ghost sm', href: 'tel:' + p.phone }, icon('phone', 15), 'Call') : null, h('button', { class: 'btn ghost sm', onclick: () => details(p) }, icon('list', 15), 'Details')),
     primary ? h('div', { class: 'acts one' }, h('button', { class: 'btn lg', onclick: () => enqueue(p, { kind: 'status', status: primary[0] }, primary[1]) }, icon(primary[2], 19), primary[1])) : null,
     p.status === 'out_for_delivery' ? h('div', { class: 'acts' }, h('button', { class: 'btn ok lg', onclick: () => complete(p, 'delivered') }, icon('check', 20), 'Delivered'), h('button', { class: 'btn bad lg', onclick: () => complete(p, 'failed') }, icon('x', 20), 'Failed')) : null);
+}
+// ---------- customer pickups (collect parcels from the sender) ----------
+function pkCard(k) {
+  const open = k.status === 'assigned' || k.status === 'enroute', cls = { assigned: 'assigned', enroute: 'out_for_delivery', picked_up: 'delivered', failed: 'failed' }[k.status] || 'assigned';
+  const addr = [k.address, k.city, k.postal].filter(Boolean).join(', ');
+  return h('div', { class: 'dcard ' + cls },
+    h('div', { class: 'stop-top' }, h('h3', {}, k.contactName), h('span', { class: 'badge ' + cls }, icon(open ? 'package' : k.status === 'failed' ? 'x' : 'check', 13), k.statusLabel)),
+    h('div', { class: 'meta mono' }, icon('box', 14), k.ref, h('span', { class: 'tag' }, 'PICKUP')),
+    h('div', { class: 'meta' }, icon('pin', 14), addr), h('div', { class: 'meta' }, icon('clock', 14), `${k.date} · ${k.slot}`), h('div', { class: 'meta' }, icon('package', 14), `${k.packages} package${k.packages > 1 ? 's' : ''}` + (k.parcels.length ? ' · ' + k.parcels.map(p => p.tracking).join(', ') : '')),
+    k.instructions ? h('div', { class: 'meta' }, icon('note', 14), k.instructions) : null,
+    k.status === 'failed' ? h('div', { class: 'meta bad' }, icon('alert', 14), (k.failureReason || 'Failed') + ' · the dispatcher will reschedule') : null,
+    h('div', { class: 'links' }, h('a', { class: 'btn ghost sm', href: 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(addr), target: '_blank', rel: 'noopener' }, icon('nav', 15), 'Navigate'), k.contactPhone ? h('a', { class: 'btn ghost sm', href: 'tel:' + k.contactPhone }, icon('phone', 15), 'Call') : null),
+    open ? [h('div', { class: 'acts' }, k.status === 'assigned' ? h('button', { class: 'btn ghost lg', onclick: () => pkAct(k, 'enroute') }, icon('truck', 19), 'On my way') : null, h('button', { class: 'btn ok lg', onclick: () => pkAct(k, 'picked_up') }, icon('check', 20), 'Picked up'), ), h('button', { class: 'btn ghost block mt', style: 'color:var(--bad,#C62828);border-color:currentColor', onclick: () => pkFail(k) }, icon('x', 17), 'Could not collect')] : null);
+}
+async function pkAct(k, action, extra) {
+  try { await api('/api/driver/pickups/' + k.id, { method: 'POST', body: { action, requestId: uuid(), ...extra } }); toast(action === 'picked_up' ? 'Pickup confirmed. The sender is notified.' : action === 'enroute' ? 'Marked on the way' : 'Saved', 'ok'); refresh(); return true; }
+  catch (e) { toast(e.offline ? 'No signal. Pickup updates need a connection, try again.' : e.message, 'err', 5000); if (!e.offline) refresh(); return false; }
+}
+function pkFail(k) {
+  let reason = pkReasons[0]; const note = h('textarea', { rows: 2, maxlength: 300, placeholder: 'What happened? (required if the reason is Other)' });
+  const chips = h('div', { class: 'chipsel' }, pkReasons.map((r, i) => h('button', { type: 'button', class: i === 0 ? 'on' : '', onclick: e => { reason = r; $$('button', chips).forEach(b => b.classList.toggle('on', b === e.currentTarget)); } }, r)));
+  const L = openLayer('center', [h('div', { class: 'panel-h' }, h('div', { style: 'flex:1' }, h('h2', {}, 'Could not collect'), h('div', { class: 'meta' }, icon('pin', 14), k.contactName + ' · ' + k.ref)), h('button', { class: 'iconbtn dark', 'aria-label': 'Close', onclick: () => L.close() }, icon('x'))),
+    h('label', { class: 'lbl' }, 'Reason'), chips, h('label', { class: 'lbl' }, 'Note'), note,
+    h('button', { class: 'btn lg block mt2 bad', onclick: async () => { if (reason === 'Other' && !note.value.trim()) return toast('Please describe the problem in the note', 'err'); if (await pkAct(k, 'failed', { reason, note: note.value.trim() })) L.close(); } }, icon('x', 20), 'Confirm')]);
 }
 function details(p) {
   const L = openLayer('center', [h('div', { class: 'panel-h' }, h('div', { style: 'flex:1' }, h('h2', {}, p.recipient), h('div', { class: 'meta mono' }, p.trackingNumber)), h('button', { class: 'iconbtn dark', 'aria-label': 'Close', onclick: () => L.close() }, icon('x'))),
