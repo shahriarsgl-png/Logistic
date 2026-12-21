@@ -11,6 +11,7 @@ const bookings = require('./lib/bookings');
 const intl = require('./lib/international');
 const bulk = require('./lib/bulk');
 const staff = require('./lib/staff');
+const portal = require('./lib/portal');
 const customers = require('./lib/customers');
 const { STATUSES, LABEL, FAIL_REASONS } = require('./lib/status');
 const { dateStr } = require('./lib/time');
@@ -184,6 +185,10 @@ function createApp() {
   const driver = auth.need('driver');
   const me = req => ({ id: req.user.d, name: req.user.n });
   app.get('/api/driver/parcels', driver, ah(async (req, res) => res.json({ now: Date.now(), today: dateStr(), driver: req.user.n, failReasons: FAIL_REASONS, parcels: await svc.driverParcels(req.user.d, dateOf(req.query.date) === 'all' ? dateStr() : dateOf(req.query.date)) })));
+  // ----- staff portal: admins/dispatchers and drivers share one sign-in page and one orders view -----
+  const portalAuth = (req, res, next) => { const t = auth.verify(auth.bearerOf(req)); if (t && t.r === 'driver') { req.user = t; return next(); } return admin(req, res, next); };
+  app.get('/api/portal/orders', portalAuth, ah(async (req, res) => res.json({ name: req.user.n, ...(await portal.orders(req.user.r === 'driver' ? 'driver' : 'admin', req.user.d)) })));
+  app.get('/api/portal/proofs/:id', portalAuth, ah(async (req, res) => { const r = await portal.proof(parseInt(req.params.id, 10) || 0, req.user.r === 'driver' ? 'driver' : 'admin', req.user.d); res.set({ 'Content-Type': r.mime, 'Content-Disposition': 'inline', 'Cache-Control': 'private, max-age=300' }).send(r.data); }));
   app.get('/api/driver/pickups', driver, ah(async (req, res) => res.json({ failReasons: bookings.FAIL_REASONS, pickups: await bookings.driverPickups(req.user.d) })));
   app.post('/api/driver/pickups/:id', driver, ah(async (req, res) => res.json(await bookings.driverPickupAction(me(req), parseInt(req.params.id, 10) || 0, req.body, baseUrl(req)))));
   app.post('/api/driver/events', driver, ah(async (req, res) => res.json(await svc.driverEvent(me(req), req.body, baseUrl(req)))));
@@ -192,7 +197,7 @@ function createApp() {
   const page = f => (req, res) => res.sendFile(path.join(__dirname, 'public', f));
   app.get(['/dispatcher', '/admin'], page('admin.html'));
   app.get('/t/:token', page('parcel.html'));
-  for (const f of ['rates', 'services', 'domestic', 'international', 'business', 'ship', 'bulk', 'account', 'invoice']) app.get('/' + f, page(f + '.html'));
+  for (const f of ['rates', 'services', 'domestic', 'international', 'business', 'ship', 'bulk', 'account', 'invoice', 'portal']) app.get('/' + f, page(f + '.html'));
   app.use(express.static(path.join(__dirname, 'public'), { extensions: ['html'], maxAge: '5m' }));
   app.use('/api', (req, res) => res.status(404).json({ error: 'Not found' }));
   app.use((req, res) => res.status(404).sendFile(path.join(__dirname, 'public', '404.html')));

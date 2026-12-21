@@ -1,0 +1,13 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#0b2c4f"><meta name="color-scheme" content="light"><meta name="robots" content="noindex"><link rel="icon" type="image/png" sizes="32x32" href="/brand/favicon-32.png"><link rel="icon" type="image/png" sizes="16x16" href="/brand/favicon-16.png"><link rel="apple-touch-icon" href="/brand/apple-touch-icon.png"><link rel="stylesheet" href="/style.css"><title>Staff portal | SwiftRoute Logistic</title></head>
+<body>
+<div id="login" class="authwrap hide"><form class="authcard" id="lf"><img class="logo" src="/brand/logo-clean.png" alt="SwiftRoute Logistic"><h2>Staff portal</h2><p class="muted">One sign in for dispatchers and drivers. See assigned and delivered orders with proof photos.</p>
+<div class="dtabs" id="who" role="tablist" style="margin:12px 0 8px"></div>
+<div id="f-admin"><label class="lbl" for="un">Username</label><input id="un" autocomplete="username"><label class="lbl" for="pw">Password</label><input id="pw" type="password" autocomplete="current-password"></div>
+<div id="f-driver" class="hide"><label class="lbl" for="drv">Driver</label><select id="drv"></select><label class="lbl" for="pin">PIN</label><input id="pin" type="password" inputmode="numeric" autocomplete="off"></div>
+<button class="btn lg block mt" id="go" type="submit">Sign in</button><p class="err" id="lerr" role="alert"></p><p class="small muted" style="text-align:center"><a href="/">Back to parcel tracking</a></p></form></div>
+<div id="app" class="hide">
+<header class="appbar"><span data-brand="Staff portal"></span><span class="sp"></span><span class="chip" id="me"></span><a class="pconsole" id="console"></a><button class="iconbtn" id="out" title="Sign out" aria-label="Sign out"></button></header>
+<main class="container"><h2 id="hello" style="margin:6px 0 14px"></h2><div class="kpis" id="kpis"></div>
+<div class="row" style="gap:10px;flex-wrap:wrap;align-items:center"><div class="dtabs" id="tabs" style="flex:1;min-width:240px;margin:0"></div><input id="q" type="search" placeholder="Search tracking number, recipient or driver" aria-label="Search" style="flex:1;min-width:220px"></div>
+<div id="list" class="pgrid"></div></main></div>
+<script src="/common.js"></script><script src="/portal.js"></script></body></html>
