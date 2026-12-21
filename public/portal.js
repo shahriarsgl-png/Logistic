@@ -1,7 +1,7 @@
 'use strict';
 // Staff portal: one sign-in for admins/dispatchers and drivers. Shows assigned and delivered orders, with proof photos.
 const KEYS = { admin: 'sr_admin_token', driver: 'sr_dtoken' }, PK = 'sr_portal';
-let role = localStorage.getItem(PK) || 'admin', pick = role, tab = 'assigned', data = null, timer = null, photos = {};
+let role = localStorage.getItem(PK) || 'admin', pick = new URLSearchParams(location.search).get('as') === 'driver' ? 'driver' : role, tab = 'assigned', data = null, timer = null, photos = {};
 const tokenKey = () => KEYS[role];
 const api = (path, opts) => makeApi(tokenKey(), null)(path, opts);
 $('#out').append(icon('logout'));
@@ -41,7 +41,13 @@ function render() {
   fill($('#kpis'), [['assigned', 'Assigned orders', t.assigned, 'truck'], ['delivered', 'Delivered orders', t.delivered, 'check'], ['delivered', 'Delivered with proof photo', t.proofs, 'camera']].map(([c, l, n, i]) => h('div', { class: 'kpi ' + c }, icon(i, 20), h('b', {}, n), h('span', {}, l))));
   fill($('#tabs'), [['assigned', `Assigned (${t.assigned})`], ['delivered', `Delivered (${t.delivered})`]].map(([k, l]) => h('button', { class: tab === k ? 'on' : '', onclick: () => { tab = k; render(); } }, l)));
   const q = $('#q').value.trim().toLowerCase(), list = (tab === 'assigned' ? data.assigned : data.delivered).filter(p => !q || [p.trackingNumber, p.recipient, p.driver, p.address, p.shop].some(v => String(v || '').toLowerCase().includes(q)));
-  fill($('#list'), list.length ? list.map(card) : h('div', { class: 'card empty' }, icon(tab === 'assigned' ? 'truck' : 'check', 36), h('b', {}, q ? 'No orders match your search' : tab === 'assigned' ? 'No assigned orders right now' : 'No delivered orders yet')));
+  const empty = !list.length && !q ? h('div', { class: 'card empty' }, icon(tab === 'assigned' ? 'truck' : 'check', 36), h('b', {}, tab === 'assigned' ? 'No assigned orders right now' : 'No delivered orders yet'),
+    !isDrv && !t.assigned && !t.delivered ? h('div', { style: 'margin-top:10px' }, h('p', { class: 'muted small' }, 'There is no order data yet. For a demo, you can load sample orders. The sample deliveries include illustrated proof photos and are labelled SAMPLE.'), h('button', { class: 'btn', onclick: loadSample }, 'Load sample orders')) : null) : null;
+  fill($('#list'), empty ? empty : list.length ? list.map(card) : h('div', { class: 'card empty' }, icon(tab === 'assigned' ? 'truck' : 'check', 36), h('b', {}, q ? 'No orders match your search' : tab === 'assigned' ? 'No assigned orders right now' : 'No delivered orders yet')));
+}
+async function loadSample(e) {
+  const b = e.currentTarget; b.disabled = true;
+  try { await api('/api/admin/sample', { method: 'POST', body: { action: 'load' } }); toast('Sample orders loaded'); await refresh(); } catch (x) { toast(x.message, 'err'); b.disabled = false; }
 }
 function card(p) {
   const done = p.status === 'delivered';
@@ -66,4 +72,4 @@ async function load(id) {
 }
 function zoom(u, p) { const L = openLayer('center', [h('div', { class: 'panel-h' }, h('div', { style: 'flex:1' }, h('h2', {}, 'Proof of delivery'), h('div', { class: 'meta mono' }, p.trackingNumber + ' · ' + p.recipient)), h('button', { class: 'iconbtn dark', 'aria-label': 'Close', onclick: () => L.close() }, icon('x'))), h('img', { src: u, alt: 'Proof of delivery photo', style: 'width:100%;border-radius:12px' })]); }
 $('#q').oninput = () => data && render();
-(localStorage.getItem(KEYS[role]) ? showApp : showLogin)();
+(localStorage.getItem(KEYS[role]) && pick === role ? showApp : showLogin)();
